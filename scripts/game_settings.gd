@@ -224,7 +224,13 @@ func set_game_mode(new_mode: String, difficulty: int = -1, enable_tutorial: bool
 
 # --- Per-Player Profiles (Separate Scores, XP, Upgrades & Achievements) ---
 func _profile_path(profile_id: String) -> String:
-	return "%s/%s.cfg" % [PROFILES_DIR, profile_id]
+	# Strictly sanitize profile ID to prevent path traversal (../, /, \)
+	var rx := RegEx.new()
+	rx.compile("[^a-zA-Z0-9_-]")
+	var safe_id: String = rx.sub(profile_id, "", true)
+	if safe_id.is_empty():
+		safe_id = "player_1"
+	return "%s/%s.cfg" % [PROFILES_DIR, safe_id]
 
 
 func _ensure_default_profiles() -> void:

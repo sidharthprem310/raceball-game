@@ -99,9 +99,12 @@ jobs:
           godot --headless --export-debug "Android" build/android/RaceBall.apk
           cp build/android/RaceBall.apk build/RaceBall-Android.apk
 
-      - name: Verify exported files
+      - name: Verify exported files & generate SHA-256 checksums
         run: |
-          ls -lh build/RaceBall-Windows.exe build/RaceBall-Windows.zip build/RaceBall-Android.apk
+          cd build
+          sha256sum RaceBall-Windows.exe RaceBall-Windows.zip RaceBall-Android.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh RaceBall-Windows.exe RaceBall-Windows.zip RaceBall-Android.apk SHA256SUMS.txt
 
       - name: Publish GitHub Release with Windows, Android & ZIP files
         uses: softprops/action-gh-release@v2
@@ -118,3 +121,4 @@ jobs:
             build/RaceBall-Windows.exe
             build/RaceBall-Windows.zip
             build/RaceBall-Android.apk
+            build/SHA256SUMS.txt
