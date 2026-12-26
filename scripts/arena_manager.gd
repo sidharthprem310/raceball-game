@@ -22,6 +22,11 @@ var _sync_timer: float = 0.0
 var _last_boost_val: float = 100.0
 
 var _opponent_car: ArcadeCar
+var _extra_cars: Array[ArcadeCar] = []
+var _extra_car_spawns: Array[Transform3D] = []
+var _field_half_w: float = 32.0
+var _field_half_l: float = 48.0
+var _field_wall_h: float = 16.0
 var _sound: SoundManager
 var _network: NetworkManager
 var _pause_menu: PauseMenu
@@ -30,6 +35,7 @@ var _crowd: CrowdManager
 var _supersonic_recorded: bool = false
 var _motivate_timer: float = 14.0
 
+@onready var pitch_node: PitchBuilder = $Pitch
 @onready var world_env: WorldEnvironment = $WorldEnvironment
 @onready var dir_light: DirectionalLight3D = $DirectionalLight3D
 @onready var ball: RaceBall = $Ball
@@ -44,12 +50,9 @@ var _motivate_timer: float = 14.0
 
 func _ready() -> void:
 	time_remaining = match_duration_seconds
-	# Canonical initial start transforms so Restart always returns everyone to the exact opening positions
-	_car_spawn_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.95, 22.0))
-	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -22.0))
-	_ball_spawn_pos = Vector3(0.0, 1.65, 0.0)
 	if car != null:
 		car.owner_slot = "p1"
+		car.team_side = "a"
 		car.ball_ref = ball
 		car.jumped.connect(_on_car_jumped)
 		car.boost_changed.connect(_on_boost_changed_maybe_pad)
@@ -114,6 +117,8 @@ func _ready() -> void:
 			_tutorial_overlay = TutorialOverlay.new()
 			hud.add_child(_tutorial_overlay)
 
+	_apply_field_dimensions_to_arena()
+	_spawn_team_formation_cars()
 	GameSettings.match_goals_blue = 0
 	GameSettings.match_goals_orange = 0
 	GameSettings.settings_changed.connect(_apply_scene_graphics)
@@ -131,6 +136,89 @@ func _rpc_sync_team_colors(a_idx: int, b_idx: int) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
 	GameSettings.set_team_colors(a_idx, b_idx)
+
+
+func _apply_field_dimensions_to_arena() -> void:
+	var dims: Dictionary = GameSettings.get_field_dimensions()
+	_field_half_w = float(dims.get("width", 64.0)) * 0.5
+	_field_half_l = float(dims.get("length", 96.0)) * 0.5
+	_field_wall_h = float(dims.get("wall_height", 16.0))
+	var gw: float = float(dims.get("goal_width", 16.0))
+	var gh: float = float(dims.get("goal_height", 6.4))
+	var gd: float = float(dims.get("goal_depth", 7.0))
+
+	if pitch_node != null:
+		pitch_node.apply_dimensions(dims)
+	if _crowd != null:
+		_crowd.configure_stadium(_field_half_w, _field_half_l, GameSettings.mp_crowd_density)
+	if camera_pivot != null:
+		camera_pivot.set_arena_bounds(_field_half_w, _field_half_l, _field_wall_h)
+
+	if goal_area_a != null:
+		goal_area_a.position = Vector3(0.0, gh * 0.5, _field_half_l + gd * 0.5)
+		var cs_a := goal_area_a.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if cs_a != null and cs_a.shape is BoxShape3D:
+			(cs_a.shape as BoxShape3D).size = Vector3(gw - 0.8, gh - 0.2, gd - 0.6)
+	if goal_area_b != null:
+		goal_area_b.position = Vector3(0.0, gh * 0.5, -_field_half_l - gd * 0.5)
+		var cs_b := goal_area_b.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if cs_b != null and cs_b.shape is BoxShape3D:
+			(cs_b.shape as BoxShape3D).size = Vector3(gw - 0.8, gh - 0.2, gd - 0.6)
+
+	var spawn_z: float = minf(_field_half_l * 0.46, _field_half_l - 12.0)
+	_car_spawn_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.95, spawn_z))
+	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -spawn_z))
+	_ball_spawn_pos = Vector3(0.0, 1.65, 0.0)
+
+
+func _spawn_team_formation_cars() -> void:
+	for ec: ArcadeCar in _extra_cars:
+		if is_instance_valid(ec):
+			remove_child(ec)
+			ec.queue_free()
+	_extra_cars.clear()
+	_extra_car_spawns.clear()
+
+	var mode: String = GameSettings.game_mode
+	var team_size: int = clampi(GameSettings.mp_team_size, 1, 7)
+	# Strictly ban AI teammates/opponents inside online PvP ("lan"), free_play, and local_2p!
+	if mode != "vs_ai" or team_size <= 1 or car == null:
+		return
+
+	var roles: Array[String] = ["shoot", "pass", "defend", "pass", "defend", "shoot", "pass"]
+	var spawn_z_base: float = minf(_field_half_l * 0.46, _field_half_l - 12.0)
+	var x_spread: float = minf(_field_half_w * 0.68, 32.0)
+
+	for side_str: String in ["a", "b"]:
+		var z_sign: float = 1.0 if side_str == "a" else -1.0
+		var attack_z: float = -_field_half_l if side_str == "a" else _field_half_l
+		var yaw: float = 0.0 if side_str == "a" else PI
+		for idx in range(1, team_size):
+			var c_role: String = roles[idx % roles.size()]
+			var lane_frac: float = float((idx + 1) * 0.5) / maxf(float(team_size) * 0.5, 1.0)
+			var lane_sign: float = -1.0 if idx % 2 == 1 else 1.0
+			var lane_x: float = lane_sign * x_spread * lane_frac
+			var row_z: float = spawn_z_base + (10.0 if c_role == "defend" else (4.0 if c_role == "pass" else 0.0))
+			var xf := Transform3D(Basis(Vector3.UP, yaw), Vector3(lane_x, 0.95, z_sign * minf(row_z, _field_half_l - 8.0)))
+
+			var bot := car.duplicate() as ArcadeCar
+			bot.name = "Bot_%s_%d" % [side_str.to_upper(), idx]
+			bot.use_player_config = false
+			bot.team_side = side_str
+			bot.owner_slot = "ai_%s_%d" % [side_str, idx]
+			bot.control_mode = "ai"
+			bot.ai_role = c_role
+			bot.ai_lane_offset = lane_x
+			bot.attack_goal_z = attack_z
+			bot.ball_ref = ball
+			bot.transform = xf
+			var b_cam := bot.get_node_or_null("CameraPivot")
+			if b_cam != null:
+				bot.remove_child(b_cam)
+				b_cam.queue_free()
+			add_child(bot)
+			_extra_cars.append(bot)
+			_extra_car_spawns.append(xf)
 
 
 func _setup_opponent_car() -> void:
@@ -259,6 +347,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			restart_match()
 		else:
 			reset_kickoff()
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kc: Key = (event as InputEventKey).keycode
+		if kc == KEY_1 or kc == KEY_2 or kc == KEY_3:
+			GameSettings.mp_player_role = 0 if kc == KEY_1 else (1 if kc == KEY_2 else 2)
+			GameSettings.save_all()
+			if hud != null:
+				hud.update_mode_badge(GameSettings.game_mode)
+				hud.show_banner("ROLE: %s" % GameSettings.PLAYER_ROLE_LABELS[GameSettings.mp_player_role].to_upper(), Color(0.45, 0.88, 1.0), 1.4)
 
 
 func _physics_process(delta: float) -> void:
@@ -333,8 +429,29 @@ func _rpc_auth_accepted(r_name: String) -> void:
 	if _network == null or not _network.is_client:
 		return
 	NetworkManager.s_authenticated_peer_id = 1
+	var pub_card: Dictionary = GameSettings.get_public_profile_card()
+	_rpc_share_public_card.rpc_id(1, str(pub_card["code"]), str(pub_card["name"]), int(pub_card["level"]), int(pub_card["xp"]))
 	if hud != null:
-		hud.show_banner("Joined '%s'! Human 1v1 Ready." % r_name, Color(0.38, 1.0, 0.56), 2.6)
+		hud.show_banner("Joined '%s'! Human PvP Ready." % r_name, Color(0.38, 1.0, 0.56), 2.6)
+
+
+@rpc("any_peer", "reliable")
+func _rpc_share_public_card(code: String, pname: String, lvl: int, xp_v: int) -> void:
+	if _network == null:
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if _network.is_hosting and not _network.allow_game_packet(sender_id):
+		return
+	var safe_name: String = pname.strip_edges().left(20)
+	var safe_code: String = code.strip_edges().left(16)
+	NetworkManager.s_authenticated_peers[sender_id] = {
+		"code": safe_code,
+		"name": safe_name,
+		"level": maxi(1, lvl),
+		"xp": maxi(0, xp_v),
+	}
+	if hud != null:
+		hud.show_banner("%s joined!  Lv.%d  (%d XP)" % [safe_name, maxi(1, lvl), maxi(0, xp_v)], Color(0.45, 0.88, 1.0), 2.8)
 
 
 @rpc("authority", "reliable")
@@ -591,6 +708,11 @@ func reset_kickoff() -> void:
 	if _opponent_car != null and _opponent_car.visible:
 		_opponent_car.reset_car(_opponent_spawn_transform)
 		_opponent_car.input_enabled = not is_match_over
+	for i in range(_extra_cars.size()):
+		var ec: ArcadeCar = _extra_cars[i]
+		if is_instance_valid(ec):
+			ec.reset_car(_extra_car_spawns[i])
+			ec.input_enabled = not is_match_over
 	if camera_pivot != null:
 		camera_pivot.snap_to_target()
 	if boost_pads_root != null:
@@ -616,7 +738,9 @@ func restart_match() -> void:
 		goal_burst.emitting = false
 	if _crowd != null:
 		_crowd.reset_crowd()
+	_apply_field_dimensions_to_arena()
 	_apply_mode_to_cars()
+	_spawn_team_formation_cars()
 	if hud != null:
 		hud.update_score(score_blue, score_orange)
 		hud.update_clock(time_remaining, is_overtime)

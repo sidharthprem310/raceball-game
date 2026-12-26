@@ -30,6 +30,15 @@ var _shake_amount: float = 0.0
 var _recenter_timer: float = 0.0
 var _rmb_dragging: bool = false
 var _look_touch_index: int = -1
+var _bound_half_w: float = 30.5
+var _bound_half_l: float = 46.5
+var _bound_max_y: float = 14.8
+
+
+func set_arena_bounds(half_w: float, half_l: float, max_y: float) -> void:
+	_bound_half_w = maxf(half_w - 1.5, 16.0)
+	_bound_half_l = maxf(half_l - 1.5, 24.0)
+	_bound_max_y = maxf(max_y - 1.2, 10.0)
 
 
 func _ready() -> void:
@@ -206,9 +215,9 @@ func _update_tpp(delta: float) -> void:
 		vel_ahead.y = 0.0
 		desired_look = car_pos + Vector3.UP * 1.25 + (-orbit_dir * (3.5 if has_manual_orbit else 8.0)) + vel_ahead
 
-	desired_pos.x = clampf(desired_pos.x, -30.5, 30.5)
-	desired_pos.z = clampf(desired_pos.z, -46.5, 46.5)
-	desired_pos.y = clampf(desired_pos.y, 1.8, 14.8)
+	desired_pos.x = clampf(desired_pos.x, -_bound_half_w, _bound_half_w)
+	desired_pos.z = clampf(desired_pos.z, -_bound_half_l, _bound_half_l)
+	desired_pos.y = clampf(desired_pos.y, 1.8, _bound_max_y)
 
 	var cam_sens: float = clampf(float(GameSettings.controls.get("camera_sensitivity", 1.0)), 0.5, 2.0)
 	if not _initialized:

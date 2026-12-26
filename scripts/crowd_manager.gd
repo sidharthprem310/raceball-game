@@ -35,6 +35,7 @@ const ORANGE_CELEBRATE_LINES: Array[String] = [
 
 @export var pitch_half_width: float = 32.0
 @export var pitch_length: float = 96.0
+@export var density_level: int = 1 # 0=Low, 1=Normal, 2=Packed, 3=Championship
 
 var _blue_mm: MultiMeshInstance3D
 var _orange_mm: MultiMeshInstance3D
@@ -62,6 +63,10 @@ var _confetti_orange: CPUParticles3D
 
 
 func _ready() -> void:
+	var dims: Dictionary = GameSettings.get_field_dimensions()
+	pitch_half_width = float(dims.get("width", 64.0)) * 0.5
+	pitch_length = float(dims.get("length", 96.0))
+	density_level = GameSettings.mp_crowd_density
 	_build_crowd_data()
 	_create_multimeshes()
 	_create_confetti_bursts()
@@ -70,6 +75,26 @@ func _ready() -> void:
 	GameSettings.team_colors_changed.connect(apply_team_colors)
 	show_chant("blue", "LET'S GO %s!" % GameSettings.team_a_name, 4.0)
 	show_chant("orange", "LET'S GO %s!" % GameSettings.team_b_name, 4.0)
+
+
+func configure_stadium(half_w: float, p_len: float, new_density: int) -> void:
+	pitch_half_width = half_w
+	pitch_length = p_len
+	density_level = clampi(new_density, 0, 3)
+	for child: Node in get_children().duplicate():
+		remove_child(child)
+		child.queue_free()
+	_blue_bases.clear()
+	_orange_bases.clear()
+	_blue_phases.clear()
+	_orange_phases.clear()
+	_blue_facing.clear()
+	_orange_facing.clear()
+	_build_crowd_data()
+	_create_multimeshes()
+	_create_confetti_bursts()
+	_create_chant_ribbons()
+	apply_team_colors()
 
 
 func apply_team_colors() -> void:
@@ -128,10 +153,12 @@ func _build_crowd_data() -> void:
 	rng.seed = 42077
 	var side_signs: Array[float] = [-1.0, 1.0]
 	var max_z: float = pitch_length * 0.5 - 9.0
+	var tiers: int = 2 if density_level == 0 else (3 if density_level <= 2 else 4)
+	var z_step: float = 4.6 if density_level == 0 else (3.3 if density_level == 1 else (2.4 if density_level == 2 else 1.85))
 
 	for sx: float in side_signs:
 		var face_yaw: float = -PI * 0.5 if sx > 0.0 else PI * 0.5
-		for tier in range(3):
+		for tier in range(tiers):
 			var dist: float = pitch_half_width + 8.5 + float(tier) * 5.2
 			var top_y: float = 4.2 + float(tier) * 4.4
 			var z_pos: float = -max_z
@@ -149,7 +176,7 @@ func _build_crowd_data() -> void:
 						_orange_bases.append(seat)
 						_orange_phases.append(phase)
 						_orange_facing.append(face_yaw)
-				z_pos += 3.2
+				z_pos += z_step
 
 
 func _create_multimeshes() -> void:

@@ -13,8 +13,28 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
-const APP_VERSION := "v1.0.3"
+const APP_VERSION := "v1.1.0"
 const SLOT_COUNT := 3
+
+const TEAM_SIZE_OPTIONS: Array[int] = [1, 2, 3, 5, 7]
+const FIELD_MODE_LABELS: Array[String] = [
+	"Auto (Match Team Size)",
+	"Compact (1v1 / 2v2)",
+	"Standard (3v3)",
+	"Large (5v5)",
+	"Grand Stadium (7v7)",
+]
+const CROWD_DENSITY_LABELS: Array[String] = [
+	"Low (Mobile Fast)",
+	"Normal",
+	"Packed",
+	"Championship",
+]
+const PLAYER_ROLE_LABELS: Array[String] = [
+	"Defend (GK / Back)",
+	"Pass (Midfield)",
+	"Shoot (Striker)",
+]
 
 const DEFAULT_GRAPHICS := {
 	"quality": 1, # 0=Low, 1=Medium (Balanced for normal specs), 2=High, 3=Ultra
@@ -151,6 +171,15 @@ var profiles: Dictionary = {} # profile_id -> Dictionary {id, name, xp, upgrade_
 var game_mode: String = "vs_ai" # "free_play", "vs_ai", "local_2p", "lan"
 var ai_difficulty: int = 1 # 0=Easy, 1=Normal, 2=Pro
 var tutorial_mode: bool = false
+
+# Scalable PvP & Single-Player Match Settings
+var mp_team_size: int = 1 # 1, 2, 3, 5, 7 (players per side)
+var mp_field_mode: int = 0 # 0=Auto, 1=Compact, 2=Standard, 3=Large, 4=Grand Stadium
+var mp_crowd_density: int = 1 # 0=Low, 1=Normal, 2=Packed, 3=Championship
+var mp_player_role: int = 2 # 0=Defend, 1=Pass, 2=Shoot
+
+# Connected Friends (stores ONLY public card: code, name, level, xp)
+var connected_friends: Array[Dictionary] = []
 
 var team_a_idx: int = 0 # Blue by default (Player / Home side)
 var team_b_idx: int = 1 # Orange by default (Opponent / Away side)
@@ -657,6 +686,100 @@ func apply_graphics() -> void:
 	settings_changed.emit()
 
 
+func get_level_from_xp(xp_val: int) -> int:
+	return maxi(1, int(floorf(sqrt(float(maxi(xp_val, 0)) / 100.0))) + 1)
+
+
+func get_profile_friend_code(profile_id: String) -> String:
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(("RB_CODE:" + profile_id).to_utf8_buffer())
+	var hx: String = hc.finish().hex_encode().to_upper()
+	return "RB-%s-%s" % [hx.substr(0, 4), hx.substr(4, 2)]
+
+
+func get_public_profile_card(profile_id: String = "") -> Dictionary:
+	# PRIVACY GUARANTEE: Exposes ONLY name, level, xp, and friend code.
+	# Achievements, private stats, car tuning, and saves are NEVER shared!
+	var pid: String = active_profile_p1 if profile_id.is_empty() else profile_id
+	var xp_v: int = total_xp
+	var pname: String = "Player"
+	if profiles.has(pid):
+		var p: Dictionary = profiles[pid]
+		xp_v = int(p.get("xp", 0))
+		pname = str(p.get("name", "Player"))
+	return {
+		"code": get_profile_friend_code(pid),
+		"name": pname,
+		"level": get_level_from_xp(xp_v),
+		"xp": xp_v,
+	}
+
+
+func add_connected_friend(friend_code: String, friend_name: String, friend_level: int = 1, friend_xp: int = 0) -> bool:
+	var clean_code: String = friend_code.strip_edges().to_upper().left(16)
+	var clean_name: String = friend_name.strip_edges().left(20)
+	if clean_code.is_empty():
+		return false
+	if clean_name.is_empty():
+		clean_name = clean_code
+	for f: Dictionary in connected_friends:
+		if str(f.get("code", "")) == clean_code:
+			f["name"] = clean_name
+			f["level"] = maxi(1, friend_level)
+			f["xp"] = maxi(0, friend_xp)
+			save_all()
+			profiles_changed.emit()
+			return true
+	connected_friends.append({
+		"code": clean_code,
+		"name": clean_name,
+		"level": maxi(1, friend_level),
+		"xp": maxi(0, friend_xp),
+	})
+	save_all()
+	profiles_changed.emit()
+	return true
+
+
+func remove_connected_friend(friend_code: String) -> void:
+	for i in range(connected_friends.size() - 1, -1, -1):
+		if str(connected_friends[i].get("code", "")) == friend_code:
+			connected_friends.remove_at(i)
+	save_all()
+	profiles_changed.emit()
+
+
+func get_field_dimensions() -> Dictionary:
+	var tier: int = mp_field_mode
+	if tier == 0:
+		if mp_team_size <= 2:
+			tier = 1
+		elif mp_team_size <= 3:
+			tier = 2
+		elif mp_team_size <= 5:
+			tier = 3
+		else:
+			tier = 4
+	match tier:
+		1: # Compact (1v1 / 2v2)
+			return {"label": "Compact", "width": 64.0, "length": 96.0, "wall_height": 16.0, "goal_width": 16.0, "goal_height": 6.4, "goal_depth": 7.0, "corner_radius": 10.0}
+		2: # Standard (3v3)
+			return {"label": "Standard", "width": 78.0, "length": 114.0, "wall_height": 18.0, "goal_width": 19.0, "goal_height": 7.2, "goal_depth": 8.0, "corner_radius": 12.0}
+		3: # Large (5v5)
+			return {"label": "Large", "width": 96.0, "length": 138.0, "wall_height": 20.0, "goal_width": 23.0, "goal_height": 8.0, "goal_depth": 9.0, "corner_radius": 14.0}
+		_: # Grand Stadium (7v7)
+			return {"label": "Grand Stadium", "width": 116.0, "length": 164.0, "wall_height": 22.0, "goal_width": 27.0, "goal_height": 8.8, "goal_depth": 10.0, "corner_radius": 16.0}
+
+
+func get_role_string(role_idx: int = -1) -> String:
+	var r: int = mp_player_role if role_idx < 0 else role_idx
+	match r:
+		0: return "defend"
+		1: return "pass"
+		_: return "shoot"
+
+
 func set_team_colors(a_idx: int, b_idx: int) -> void:
 	team_a_idx = clampi(a_idx, 0, TEAM_COLOR_PRESETS.size() - 1)
 	team_b_idx = clampi(b_idx, 0, TEAM_COLOR_PRESETS.size() - 1)
@@ -812,6 +935,11 @@ func _write_config_to(path: String, include_timestamp: bool = false) -> void:
 	cfg.set_value("teams", "team_b_idx", team_b_idx)
 	cfg.set_value("profiles", "active_p1", active_profile_p1)
 	cfg.set_value("profiles", "active_p2", active_profile_p2)
+	cfg.set_value("match", "team_size", mp_team_size)
+	cfg.set_value("match", "field_mode", mp_field_mode)
+	cfg.set_value("match", "crowd_density", mp_crowd_density)
+	cfg.set_value("match", "player_role", mp_player_role)
+	cfg.set_value("social", "friends", connected_friends)
 	if include_timestamp:
 		var dt: Dictionary = Time.get_datetime_dict_from_system()
 		var stamp: String = "%04d-%02d-%02d %02d:%02d" % [
@@ -850,6 +978,16 @@ func _read_config_from(path: String) -> bool:
 	team_b_idx = clampi(int(cfg.get_value("teams", "team_b_idx", team_b_idx)), 0, TEAM_COLOR_PRESETS.size() - 1)
 	active_profile_p1 = str(cfg.get_value("profiles", "active_p1", active_profile_p1))
 	active_profile_p2 = str(cfg.get_value("profiles", "active_p2", active_profile_p2))
+	mp_team_size = clampi(int(cfg.get_value("match", "team_size", mp_team_size)), 1, 7)
+	mp_field_mode = clampi(int(cfg.get_value("match", "field_mode", mp_field_mode)), 0, 4)
+	mp_crowd_density = clampi(int(cfg.get_value("match", "crowd_density", mp_crowd_density)), 0, 3)
+	mp_player_role = clampi(int(cfg.get_value("match", "player_role", mp_player_role)), 0, 2)
+	var saved_friends: Variant = cfg.get_value("social", "friends", [])
+	connected_friends.clear()
+	if saved_friends is Array:
+		for item: Variant in saved_friends:
+			if item is Dictionary:
+				connected_friends.append(item)
 	return true
 
 

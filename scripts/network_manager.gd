@@ -45,10 +45,12 @@ static var s_room_name: String = "RaceBall Room 1"
 static var s_host_name: String = "Player 1"
 static var s_region: String = "Asia"
 static var s_port: int = DEFAULT_PORT
+static var s_team_size: int = 1 # Players per team (1, 2, 3, 5, 7)
 static var s_private_key: String = "" # Never broadcast or logged!
 static var s_join_key: String = ""
 static var s_remote_peer_id: int = 0
 static var s_authenticated_peer_id: int = 0
+static var s_authenticated_peers: Dictionary = {} # peer_id -> public card {code, name, level, xp, team, role}
 static var s_banned_ips: Dictionary = {} # ip -> unban_unix_time
 static var s_failed_attempts: Dictionary = {} # ip -> count
 
@@ -120,7 +122,7 @@ func _process(delta: float) -> void:
 		_packet_counts.clear()
 
 
-func host_room(r_name: String, h_name: String, r_region: String, private_pin: String, port: int = DEFAULT_PORT) -> bool:
+func host_room(r_name: String, h_name: String, r_region: String, private_pin: String, port: int = DEFAULT_PORT, team_size: int = 1) -> bool:
 	disconnect_session()
 	var clean_name: String = r_name.strip_edges().left(32)
 	if clean_name.is_empty():
@@ -130,10 +132,12 @@ func host_room(r_name: String, h_name: String, r_region: String, private_pin: St
 		clean_host = "Host"
 	var clean_region: String = r_region if r_region in REGIONS and r_region != "All Regions" else "Asia"
 	var safe_port: int = clampi(port, 1024, 65535)
+	var safe_team_size: int = clampi(team_size, 1, 7)
+	var max_remote_humans: int = maxi(safe_team_size * 2 - 1, 1)
 
 	_peer = ENetMultiplayerPeer.new()
-	# Strictly 1 remote human peer (1v1) — blocks bot swarm connections!
-	var err: Error = _peer.create_server(safe_port, 1)
+	# Scales cleanly for 1v1, 2v2, 3v3, 5v5, 7v7 human-only PvP rooms (bots banned!)
+	var err: Error = _peer.create_server(safe_port, max_remote_humans)
 	if err != OK:
 		status_changed.emit("Host failed (port %d in use?)" % safe_port, false)
 		return false
@@ -145,14 +149,16 @@ func host_room(r_name: String, h_name: String, r_region: String, private_pin: St
 	s_host_name = clean_host
 	s_region = clean_region
 	s_port = safe_port
+	s_team_size = safe_team_size
 	s_private_key = private_pin.strip_edges().left(16)
 	s_remote_peer_id = 0
 	s_authenticated_peer_id = 0
+	s_authenticated_peers.clear()
 	_setup_beacon_tx()
 	_broadcast_room_beacon()
 
 	var lock_tag: String = "PRIVATE [PIN]" if is_private_room else "PUBLIC"
-	status_changed.emit("Hosting %s '%s' (%s) at %s:%d" % [lock_tag, s_room_name, s_region, get_local_ip(), s_port], true)
+	status_changed.emit("Hosting %s %dv%d '%s' (%s) at %s:%d" % [lock_tag, s_team_size, s_team_size, s_room_name, s_region, get_local_ip(), s_port], true)
 	peer_changed.emit(1)
 	return true
 
@@ -197,6 +203,7 @@ func disconnect_session() -> void:
 	s_is_client = false
 	s_remote_peer_id = 0
 	s_authenticated_peer_id = 0
+	s_authenticated_peers.clear()
 	s_join_key = ""
 	peer_changed.emit(0)
 	status_changed.emit("Offline", false)
@@ -267,7 +274,7 @@ func _close_beacon_tx() -> void:
 func _broadcast_room_beacon() -> void:
 	if _beacon_tx == null or not s_is_hosting:
 		return
-	# NEVER include the private PIN/Key in broadcast beacons!
+	# NEVER include the private PIN/Key, achievements, or private stats in broadcast beacons!
 	var payload: Dictionary = {
 		"v": PROTOCOL_VERSION,
 		"name": s_room_name,
@@ -275,8 +282,9 @@ func _broadcast_room_beacon() -> void:
 		"region": s_region,
 		"port": s_port,
 		"private": is_private_room,
-		"players": 2 if s_authenticated_peer_id != 0 else 1,
-		"max_players": 2,
+		"team_size": s_team_size,
+		"players": 1 + s_authenticated_peers.size(),
+		"max_players": s_team_size * 2,
 		"bots_allowed": false,
 	}
 	var bytes: PackedByteArray = JSON.stringify(payload).to_utf8_buffer()
@@ -383,14 +391,15 @@ func verify_auth_response(peer_id: int, proto: String, client_proof: String, is_
 	s_failed_attempts.erase(ip)
 	s_authenticated_peer_id = peer_id
 	s_remote_peer_id = peer_id
+	s_authenticated_peers[peer_id] = {"name": "Player", "level": 1, "xp": 0, "code": "", "team": "b" if (s_authenticated_peers.size() % 2 == 0) else "a"}
 	peer_authenticated.emit(peer_id)
-	status_changed.emit("Verified human player joined! (Peer #%d)" % peer_id, true)
+	status_changed.emit("Verified human player joined! (%d/%d)" % [1 + s_authenticated_peers.size(), s_team_size * 2], true)
 	return true
 
 
 func allow_game_packet(sender_id: int) -> bool:
 	if s_is_hosting:
-		if sender_id == 0 or sender_id != s_authenticated_peer_id:
+		if sender_id == 0 or (sender_id != s_authenticated_peer_id and not s_authenticated_peers.has(sender_id)):
 			return false
 	var count: int = int(_packet_counts.get(sender_id, 0)) + 1
 	_packet_counts[sender_id] = count
@@ -488,8 +497,8 @@ func _on_peer_connected(id: int) -> void:
 			_kick_peer(id)
 			return
 		# Keep peer unauthenticated until challenge-response passes
-		if s_authenticated_peer_id != 0:
-			_kick_peer(id) # Room full (1v1 human only)
+		if s_authenticated_peers.size() >= maxi(s_team_size * 2 - 1, 1):
+			_kick_peer(id) # Room full for selected team size (e.g. 5v5 = 10 humans max)
 			return
 		status_changed.emit("Verifying connecting player #%d..." % id, true)
 	else:
@@ -499,11 +508,12 @@ func _on_peer_connected(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	_pending_nonces.erase(id)
+	s_authenticated_peers.erase(id)
 	if s_authenticated_peer_id == id:
-		s_authenticated_peer_id = 0
+		s_authenticated_peer_id = int(s_authenticated_peers.keys()[0]) if not s_authenticated_peers.is_empty() else 0
 	if s_remote_peer_id == id:
-		s_remote_peer_id = 0
-	peer_changed.emit(1 if s_is_hosting else 0)
+		s_remote_peer_id = s_authenticated_peer_id
+	peer_changed.emit(1 + s_authenticated_peers.size() if s_is_hosting else 0)
 	status_changed.emit("Peer #%d disconnected." % id, s_is_hosting)
 
 

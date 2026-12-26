@@ -53,11 +53,31 @@ func _ready() -> void:
 	pm.friction = 0.65
 	pm.bounce = 0.25
 	physics_material_override = pm
-	_build_pitch()
 	if not Engine.is_editor_hint() and has_node("/root/GameSettings"):
 		var gs := get_node("/root/GameSettings")
+		if gs.has_method("get_field_dimensions"):
+			var dims: Dictionary = gs.call("get_field_dimensions")
+			pitch_width = float(dims.get("width", pitch_width))
+			pitch_length = float(dims.get("length", pitch_length))
+			wall_height = float(dims.get("wall_height", wall_height))
+			goal_width = float(dims.get("goal_width", goal_width))
+			goal_height = float(dims.get("goal_height", goal_height))
+			goal_depth = float(dims.get("goal_depth", goal_depth))
+			corner_radius = float(dims.get("corner_radius", corner_radius))
 		if gs.has_signal("team_colors_changed"):
 			gs.connect("team_colors_changed", _apply_live_team_colors)
+	_build_pitch()
+
+
+func apply_dimensions(dims: Dictionary) -> void:
+	pitch_width = float(dims.get("width", pitch_width))
+	pitch_length = float(dims.get("length", pitch_length))
+	wall_height = float(dims.get("wall_height", wall_height))
+	goal_width = float(dims.get("goal_width", goal_width))
+	goal_height = float(dims.get("goal_height", goal_height))
+	goal_depth = float(dims.get("goal_depth", goal_depth))
+	corner_radius = float(dims.get("corner_radius", corner_radius))
+	_build_pitch()
 
 
 func _get_team_a_color() -> Color:

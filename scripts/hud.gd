@@ -165,16 +165,18 @@ func _apply_hud_prefs() -> void:
 func update_mode_badge(mode_name: String) -> void:
 	if _mode_label == null:
 		return
+	var ts: int = GameSettings.mp_team_size
+	var role_lbl: String = GameSettings.get_role_string().to_upper()
 	match mode_name:
 		"free_play":
-			_mode_label.text = "MODE: FREE PLAY"
+			_mode_label.text = "FREE PLAY  |  %s" % role_lbl
 		"vs_ai":
 			var d_name: String = "EASY" if GameSettings.ai_difficulty == 0 else ("NORMAL" if GameSettings.ai_difficulty == 1 else "PRO")
-			_mode_label.text = "MODE: 1v1 vs AI (%s)" % d_name
+			_mode_label.text = "%dv%d vs AI (%s) · %s" % [ts, ts, d_name, role_lbl]
 		"local_2p":
-			_mode_label.text = "MODE: LOCAL 2P"
+			_mode_label.text = "LOCAL 2P  |  %s" % role_lbl
 		"lan":
-			_mode_label.text = "MODE: LAN MULTIPLAYER"
+			_mode_label.text = "PVP %dv%d  |  %s" % [ts, ts, role_lbl]
 		_:
 			_mode_label.text = "MODE: %s" % mode_name.to_upper()
 

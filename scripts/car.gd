@@ -13,6 +13,9 @@ signal jumped(is_dodge: bool)
 @export_enum("p1", "p2", "ai", "remote") var control_mode: String = "p1"
 @export var use_player_config: bool = true
 @export var owner_slot: String = "p1"
+@export var team_side: String = "b" # "a"=Home, "b"=Away
+@export var ai_role: String = "shoot" # "defend", "pass", "shoot"
+@export var ai_lane_offset: float = 0.0
 
 @export_group("Base Suspension")
 @export var rest_length: float = 0.68
@@ -287,8 +290,8 @@ func apply_car_config() -> void:
 		eff_hit_multiplier = hit_multiplier * (1.0 + upg_bmp * 0.10)
 		eff_air_mult = (1.0 + upg_air * 0.11) * clampf(float(GameSettings.controls.get("air_sensitivity", 1.05)), 0.5, 2.0)
 	else:
-		# Opponent car styled with selected Team B side color & balanced baseline stats
-		var tb_col: Color = GameSettings.team_b_color
+		# Teammate/opponent car styled with its assigned side color & balanced baseline stats
+		var tb_col: Color = GameSettings.team_a_color if team_side == "a" else GameSettings.team_b_color
 		_body_mat.albedo_color = tb_col
 		_accent_mat.albedo_color = tb_col.darkened(0.62)
 		_rim_mat.albedo_color = tb_col.lightened(0.45)
@@ -402,6 +405,8 @@ func _physics_process(delta: float) -> void:
 				jump_pressed = Input.is_action_just_pressed("p2_jump")
 			"ai":
 				_ai_driver.difficulty = GameSettings.ai_difficulty
+				_ai_driver.role = ai_role
+				_ai_driver.lane_offset_x = ai_lane_offset
 				var ai_in: Dictionary = _ai_driver.compute_inputs(self, ball_ref, attack_goal_z)
 				throttle = float(ai_in["throttle"])
 				reverse = float(ai_in["reverse"])

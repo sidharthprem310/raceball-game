@@ -649,6 +649,24 @@ func _build_multiplayer_page() -> Control:
 		GameSettings.set_game_mode(GameSettings.game_mode, idx)
 		GameSettings.save_all()
 	)
+	var ts_labels: Array[String] = ["1v1", "2v2", "3v3", "5v5", "7v7"]
+	var cur_ts_idx: int = maxi(GameSettings.TEAM_SIZE_OPTIONS.find(GameSettings.mp_team_size), 0)
+	_add_option_row(vb, "Team Size (per side)", ts_labels, cur_ts_idx, func(idx: int) -> void:
+		GameSettings.mp_team_size = GameSettings.TEAM_SIZE_OPTIONS[idx]
+		GameSettings.save_all()
+	)
+	_add_option_row(vb, "Field Size", GameSettings.FIELD_MODE_LABELS, GameSettings.mp_field_mode, func(idx: int) -> void:
+		GameSettings.mp_field_mode = idx
+		GameSettings.save_all()
+	)
+	_add_option_row(vb, "Audience Density", GameSettings.CROWD_DENSITY_LABELS, GameSettings.mp_crowd_density, func(idx: int) -> void:
+		GameSettings.mp_crowd_density = idx
+		GameSettings.save_all()
+	)
+	_add_option_row(vb, "Football Role [1/2/3]", GameSettings.PLAYER_ROLE_LABELS, GameSettings.mp_player_role, func(idx: int) -> void:
+		GameSettings.mp_player_role = idx
+		GameSettings.save_all()
+	)
 
 	vb.add_child(HSeparator.new())
 	var lan_title := Label.new()
@@ -697,7 +715,7 @@ func _build_multiplayer_page() -> Control:
 		if _network != null:
 			var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
 			var reg: String = reg_opt.get_item_text(reg_opt.selected)
-			if _network.host_room(rname_edit.text, "Player 1", reg, pin_edit.text, p):
+			if _network.host_room(rname_edit.text, GameSettings.get_profile_name(GameSettings.active_profile_p1), reg, pin_edit.text, p, GameSettings.mp_team_size):
 				_switch_mode("lan")
 	)
 	var btn_join := _make_std_button("Join Room")

@@ -26,6 +26,7 @@ var _pending_delete_slot: int = -1
 
 var _slot_labels: Dictionary = {}
 var _profiles_list_box: VBoxContainer
+var _friends_list_box: VBoxContainer
 var _new_profile_input: LineEdit
 var _ach_container: VBoxContainer
 var _garage_points_label: Label
@@ -703,11 +704,28 @@ func _build_play_page() -> Control:
 	color_row.add_child(opt_b)
 	vb.add_child(color_row)
 
-	var btn_solo := _make_btn("Start New Game (Solo 1v1 vs AI)", true)
-	btn_solo.custom_minimum_size = Vector2(0, 56)
-	btn_solo.add_theme_font_size_override("font_size", 19)
+	var btn_solo := _make_btn("Single Player (Play %dv%d vs AI)" % [GameSettings.mp_team_size, GameSettings.mp_team_size], true)
+	btn_solo.custom_minimum_size = Vector2(0, 54)
+	btn_solo.add_theme_font_size_override("font_size", 18)
 	btn_solo.pressed.connect(func() -> void: _launch_arena("vs_ai", GameSettings.ai_difficulty, false))
 	vb.add_child(btn_solo)
+
+	var ts_row := HBoxContainer.new()
+	ts_row.add_theme_constant_override("separation", 8)
+	var ts_lbl := Label.new()
+	ts_lbl.text = "Team Size:"
+	ts_row.add_child(ts_lbl)
+	for sz: int in GameSettings.TEAM_SIZE_OPTIONS:
+		var tb := _make_btn("%dv%d" % [sz, sz], sz == GameSettings.mp_team_size)
+		var size_val: int = sz
+		tb.pressed.connect(func() -> void:
+			GameSettings.mp_team_size = size_val
+			GameSettings.save_all()
+			btn_solo.text = "Single Player (Play %dv%d vs AI)" % [size_val, size_val]
+			_show_toast("Team size set to %dv%d (Field: %s)" % [size_val, size_val, str(GameSettings.get_field_dimensions()["label"])])
+		)
+		ts_row.add_child(tb)
+	vb.add_child(ts_row)
 
 	var btn_tut := _make_btn("Practice Match & Interactive Tutorials", false)
 	btn_tut.custom_minimum_size = Vector2(0, 48)
@@ -855,14 +873,68 @@ func _build_online_page() -> Control:
 	cfg_row.add_child(_room_pin_input)
 	rv.add_child(cfg_row)
 
+	var priv_note := Label.new()
+	priv_note.text = "PvP Privacy: Only your Name, Level & XP are visible to other players — Achievements, Stats & Tuning stay strictly PRIVATE!"
+	priv_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	priv_note.modulate = Color(0.45, 0.90, 1.0)
+	priv_note.add_theme_font_size_override("font_size", 12)
+	rv.add_child(priv_note)
+
+	var pvp_cfg_row := HBoxContainer.new()
+	pvp_cfg_row.add_theme_constant_override("separation", 8)
+	var ts_opt := OptionButton.new()
+	ts_opt.focus_mode = Control.FOCUS_NONE
+	for sz: int in GameSettings.TEAM_SIZE_OPTIONS:
+		ts_opt.add_item("%dv%d" % [sz, sz])
+	ts_opt.selected = maxi(GameSettings.TEAM_SIZE_OPTIONS.find(GameSettings.mp_team_size), 0)
+	ts_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.mp_team_size = GameSettings.TEAM_SIZE_OPTIONS[idx]
+		GameSettings.save_all()
+	)
+	pvp_cfg_row.add_child(ts_opt)
+
+	var fld_opt := OptionButton.new()
+	fld_opt.focus_mode = Control.FOCUS_NONE
+	for fl: String in GameSettings.FIELD_MODE_LABELS:
+		fld_opt.add_item(fl)
+	fld_opt.selected = GameSettings.mp_field_mode
+	fld_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.mp_field_mode = idx
+		GameSettings.save_all()
+	)
+	pvp_cfg_row.add_child(fld_opt)
+
+	var crd_opt := OptionButton.new()
+	crd_opt.focus_mode = Control.FOCUS_NONE
+	for cl: String in GameSettings.CROWD_DENSITY_LABELS:
+		crd_opt.add_item("Crowd: " + cl)
+	crd_opt.selected = GameSettings.mp_crowd_density
+	crd_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.mp_crowd_density = idx
+		GameSettings.save_all()
+	)
+	pvp_cfg_row.add_child(crd_opt)
+
+	var role_opt := OptionButton.new()
+	role_opt.focus_mode = Control.FOCUS_NONE
+	for rl_s: String in GameSettings.PLAYER_ROLE_LABELS:
+		role_opt.add_item(rl_s)
+	role_opt.selected = GameSettings.mp_player_role
+	role_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.mp_player_role = idx
+		GameSettings.save_all()
+	)
+	pvp_cfg_row.add_child(role_opt)
+	rv.add_child(pvp_cfg_row)
+
 	var host_btns := HBoxContainer.new()
 	host_btns.add_theme_constant_override("separation", 8)
 	var btn_create := _make_btn("Create Room", true)
 	btn_create.pressed.connect(func() -> void:
 		var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
 		var selected_reg: String = _region_host_opt.get_item_text(_region_host_opt.selected)
-		if _network.host_room(_room_name_input.text, _host_name_input.text, selected_reg, _room_pin_input.text, p):
-			_show_toast("Room hosted! Bots banned, PIN protected: %s" % ("YES" if _network.is_private_room else "NO"))
+		if _network.host_room(_room_name_input.text, _host_name_input.text, selected_reg, _room_pin_input.text, p, GameSettings.mp_team_size):
+			_show_toast("PvP %dv%d Room hosted! Bots banned, PIN protected: %s" % [GameSettings.mp_team_size, GameSettings.mp_team_size, "YES" if _network.is_private_room else "NO"])
 	)
 	var btn_close := _make_btn("Close Room", false)
 	btn_close.pressed.connect(func() -> void:
@@ -1003,12 +1075,15 @@ func _refresh_discovered_rooms() -> void:
 
 		var info := Label.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.text = "%s  —  Host: %s  |  %s  |  %d/%d" % [
+		var ts_d: int = int(room.get("team_size", 1))
+		info.text = "%s  (%dv%d)  —  Host: %s  |  %s  |  %d/%d" % [
 			str(room.get("name", "Room")),
+			ts_d,
+			ts_d,
 			str(room.get("host", "Host")),
 			str(room.get("region", "Asia")),
 			int(room.get("players", 1)),
-			int(room.get("max_players", 2)),
+			int(room.get("max_players", ts_d * 2)),
 		]
 		row.add_child(info)
 
@@ -1132,6 +1207,47 @@ func _build_profiles_page() -> Control:
 	_profiles_list_box = VBoxContainer.new()
 	_profiles_list_box.add_theme_constant_override("separation", 8)
 	vb.add_child(_profiles_list_box)
+
+	# --- Connect With Other Players (Shares ONLY Name, Level & XP) ---
+	vb.add_child(HSeparator.new())
+	var f_hdr := Label.new()
+	var my_card: Dictionary = GameSettings.get_public_profile_card()
+	f_hdr.text = "Connect With Players  —  Your Code: %s  (Lv.%d · %d XP)" % [str(my_card["code"]), int(my_card["level"]), int(my_card["xp"])]
+	f_hdr.add_theme_font_size_override("font_size", 16)
+	f_hdr.modulate = Color(0.45, 0.90, 1.0)
+	vb.add_child(f_hdr)
+
+	var f_note := Label.new()
+	f_note.text = "Privacy Guarantee: Connected players can see only your Display Name, Level & XP. Achievements & private stats stay completely hidden."
+	f_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	f_note.add_theme_font_size_override("font_size", 12)
+	f_note.modulate = Color(0.76, 0.84, 0.94)
+	vb.add_child(f_note)
+
+	var f_add_row := HBoxContainer.new()
+	f_add_row.add_theme_constant_override("separation", 8)
+	var f_code_in := LineEdit.new()
+	f_code_in.placeholder_text = "Friend Code (e.g. RB-A1B2-C3)"
+	f_code_in.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	f_add_row.add_child(f_code_in)
+	var f_name_in := LineEdit.new()
+	f_name_in.placeholder_text = "Friend Name"
+	f_name_in.custom_minimum_size = Vector2(140, 0)
+	f_add_row.add_child(f_name_in)
+	var btn_conn := _make_btn("Connect", true)
+	btn_conn.pressed.connect(func() -> void:
+		if GameSettings.add_connected_friend(f_code_in.text, f_name_in.text, 1, 0):
+			_show_toast("Connected with %s!" % f_name_in.text)
+			f_code_in.text = ""
+			f_name_in.text = ""
+	)
+	f_add_row.add_child(btn_conn)
+	vb.add_child(f_add_row)
+
+	_friends_list_box = VBoxContainer.new()
+	_friends_list_box.add_theme_constant_override("separation", 6)
+	vb.add_child(_friends_list_box)
+
 	_refresh_profiles_ui()
 	return vb
 
@@ -1213,6 +1329,38 @@ func _refresh_profiles_ui() -> void:
 			row.add_child(btn_del)
 
 		_profiles_list_box.add_child(card)
+
+	if _friends_list_box != null:
+		for fc: Node in _friends_list_box.get_children():
+			_friends_list_box.remove_child(fc)
+			fc.queue_free()
+		if GameSettings.connected_friends.is_empty():
+			var empty_fr := Label.new()
+			empty_fr.text = "No connected players yet. Share your Friend Code above to connect!"
+			empty_fr.modulate = Color(0.68, 0.76, 0.88)
+			empty_fr.add_theme_font_size_override("font_size", 12)
+			_friends_list_box.add_child(empty_fr)
+		else:
+			for fr: Dictionary in GameSettings.connected_friends:
+				var fr_row := HBoxContainer.new()
+				fr_row.add_theme_constant_override("separation", 10)
+				var fr_lbl := Label.new()
+				fr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				fr_lbl.text = "%s  (%s)  —  Lv.%d  |  %d XP  [Private Data Hidden]" % [
+					str(fr.get("name", "Player")),
+					str(fr.get("code", "")),
+					int(fr.get("level", 1)),
+					int(fr.get("xp", 0)),
+				]
+				fr_row.add_child(fr_lbl)
+				var fr_code: String = str(fr.get("code", ""))
+				var btn_rm := _make_btn("Remove", false)
+				btn_rm.pressed.connect(func() -> void:
+					GameSettings.remove_connected_friend(fr_code)
+					_show_toast("Disconnected friend.")
+				)
+				fr_row.add_child(btn_rm)
+				_friends_list_box.add_child(fr_row)
 
 
 func _build_achievements_page() -> Control:
