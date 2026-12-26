@@ -1,0 +1,99 @@
+name: Build & Release RaceBall
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.7.2
+  GODOT_STATUS: stable
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget unzip zip python3 default-jdk-headless
+
+      - name: Download Godot & Export Templates
+        run: |
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64" /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_export_templates.tpz" -O templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}"
+          unzip -q templates.tpz -d templates_tmp
+          mv templates_tmp/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}/"
+          rm -rf godot.zip templates.tpz templates_tmp
+
+      - name: Disable editor-bridge autoload for clean export
+        run: |
+          python3 -c '
+          p = "project.godot"
+          txt = open(p, "r", encoding="utf-8").read()
+          txt = "\n".join(line for line in txt.splitlines() if not line.startswith("GodotAntigravityRuntime="))
+          open(p, "w", encoding="utf-8").write(txt + "\n")
+          '
+
+      - name: Export Windows Desktop build (.exe & .zip)
+        run: |
+          mkdir -p build/windows
+          godot --headless --export-release "Windows Desktop" build/windows/RaceBall.exe
+          cp build/windows/RaceBall.exe build/RaceBall-Windows.exe
+          cd build/windows && zip -r ../RaceBall-Windows.zip RaceBall.exe
+
+      - name: Set up Android SDK & Debug Keystore for APK export
+        uses: android-actions/setup-android@v3
+
+      - name: Export Android APK
+        run: |
+          mkdir -p build/android "$HOME/.android"
+          yes | sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34" >/dev/null || true
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=RaceBall,O=SidharthPrem,C=IN"
+          fi
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_SDK_ROOT}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          godot --headless --export-debug "Android" build/android/RaceBall.apk
+          cp build/android/RaceBall.apk build/RaceBall-Android.apk
+
+      - name: Publish GitHub Release with Windows, Android & ZIP files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          name: RaceBall ${{ inputs.tag_name || github.ref_name }}
+          body: |
+            ## RaceBall — Downloadable Builds
+            Created by **Sidharth Prem**
+            - **Windows (64-bit):** `RaceBall-Windows.exe`
+            - **Windows (ZIP):** `RaceBall-Windows.zip`
+            - **Android (ARM64):** `RaceBall-Android.apk`
+          files: |
+            build/RaceBall-Windows.exe
+            build/RaceBall-Windows.zip
+            build/RaceBall-Android.apk

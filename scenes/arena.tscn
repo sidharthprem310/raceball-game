@@ -1,0 +1,656 @@
+[gd_scene format=3 uid="uid://b3impp02anm8u"]
+
+[ext_resource type="Script" uid="uid://bus5ix71q5o3v" path="res://scripts/arena_manager.gd" id="1_arena"]
+[ext_resource type="Script" uid="uid://qal86pbwryvr" path="res://scripts/pitch_builder.gd" id="2_pitch"]
+[ext_resource type="Script" uid="uid://ppb5hilui8" path="res://scripts/ball.gd" id="3_ball"]
+[ext_resource type="Script" uid="uid://bgxkq71eucbxj" path="res://scripts/car.gd" id="4_car"]
+[ext_resource type="Script" uid="uid://dcxm6nvqmvpbk" path="res://scripts/camera_controller.gd" id="5_cam"]
+[ext_resource type="Script" uid="uid://bt84af00430s2" path="res://scripts/hud.gd" id="6_hud"]
+[ext_resource type="Script" uid="uid://b25mfe2incfxf" path="res://scripts/touch_controls.gd" id="7_touch"]
+[ext_resource type="Script" uid="uid://crcji3dvh75kk" path="res://scripts/virtual_joystick.gd" id="8_joy"]
+[ext_resource type="PackedScene" path="res://scenes/boost_pad.tscn" id="9_pad"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_sky"]
+sky_top_color = Color(0.05, 0.11, 0.24, 1)
+sky_horizon_color = Color(0.28, 0.36, 0.52, 1)
+ground_bottom_color = Color(0.04, 0.07, 0.12, 1)
+ground_horizon_color = Color(0.18, 0.24, 0.34, 1)
+
+[sub_resource type="Sky" id="Sky_env"]
+sky_material = SubResource("ProceduralSkyMaterial_sky")
+
+[sub_resource type="Environment" id="Environment_arena"]
+background_mode = 2
+sky = SubResource("Sky_env")
+ambient_light_source = 3
+ambient_light_color = Color(0.62, 0.72, 0.88, 1)
+ambient_light_energy = 0.72
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.55
+glow_bloom = 0.18
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_naajo"]
+friction = 0.65
+bounce = 0.25
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_goal"]
+size = Vector3(15.2, 6.2, 6.4)
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_ball"]
+friction = 0.2
+bounce = 0.6
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_ball"]
+radius = 1.6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ball"]
+albedo_color = Color(0.92, 0.95, 0.99, 1)
+metallic = 0.35
+roughness = 0.22
+
+[sub_resource type="SphereMesh" id="SphereMesh_ball"]
+radius = 1.6
+height = 3.2
+radial_segments = 24
+rings = 14
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_car"]
+friction = 0.25
+bounce = 0.12
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_car"]
+size = Vector3(2.05, 0.95, 3.85)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_car_body"]
+albedo_color = Color(0.14, 0.48, 0.98, 1)
+metallic = 0.45
+roughness = 0.24
+
+[sub_resource type="BoxMesh" id="BoxMesh_chassis"]
+size = Vector3(2, 0.58, 3.8)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_car_accent"]
+albedo_color = Color(0.08, 0.16, 0.3, 1)
+metallic = 0.3
+roughness = 0.35
+
+[sub_resource type="BoxMesh" id="BoxMesh_hood"]
+size = Vector3(1.82, 0.34, 1.35)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_glass"]
+albedo_color = Color(0.09, 0.14, 0.22, 1)
+metallic = 0.65
+roughness = 0.12
+
+[sub_resource type="BoxMesh" id="BoxMesh_cabin"]
+size = Vector3(1.56, 0.52, 1.72)
+
+[sub_resource type="BoxMesh" id="BoxMesh_spoiler"]
+size = Vector3(1.96, 0.1, 0.42)
+
+[sub_resource type="BoxMesh" id="BoxMesh_strut"]
+size = Vector3(0.1, 0.38, 0.18)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_headlight"]
+albedo_color = Color(0.95, 0.98, 1, 1)
+emission_enabled = true
+emission = Color(0.85, 0.95, 1, 1)
+emission_energy_multiplier = 2.4
+
+[sub_resource type="BoxMesh" id="BoxMesh_light"]
+size = Vector3(0.42, 0.14, 0.1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_thruster"]
+albedo_color = Color(1, 0.62, 0.14, 1)
+emission_enabled = true
+emission = Color(1, 0.56, 0.1, 1)
+emission_energy_multiplier = 0.7
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_thruster"]
+top_radius = 0.22
+bottom_radius = 0.26
+height = 0.24
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tire"]
+albedo_color = Color(0.08, 0.09, 0.11, 1)
+roughness = 0.85
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_wheel"]
+top_radius = 0.42
+bottom_radius = 0.42
+height = 0.34
+radial_segments = 18
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rim"]
+albedo_color = Color(0.75, 0.88, 1, 1)
+metallic = 0.7
+roughness = 0.22
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_rim"]
+top_radius = 0.23
+bottom_radius = 0.23
+height = 0.37
+radial_segments = 12
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bumper"]
+size = Vector3(2.25, 1.05, 0.85)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_boost_fx"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+albedo_color = Color(1, 0.72, 0.16, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_boost_fx"]
+size = Vector3(0.24, 0.24, 0.36)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_goal_fx"]
+shading_mode = 0
+vertex_color_use_as_albedo = true
+
+[sub_resource type="SphereMesh" id="SphereMesh_goal_fx"]
+radius = 0.38
+height = 0.76
+radial_segments = 6
+rings = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_panel"]
+bg_color = Color(0.06, 0.1, 0.18, 0.78)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_blue"]
+bg_color = Color(0.16, 0.48, 0.96, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_orange"]
+bg_color = Color(0.98, 0.46, 0.12, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="Arena" type="Node3D" unique_id=466721028]
+script = ExtResource("1_arena")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2099086555]
+environment = SubResource("Environment_arena")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1427450298]
+transform = Transform3D(0.819152, -0.40558, 0.40558, 0, 0.707107, 0.707107, -0.573576, -0.579228, 0.579228, 18, 38, 22)
+light_color = Color(1, 0.96, 0.9, 1)
+light_energy = 1.45
+shadow_enabled = true
+directional_shadow_max_distance = 160.0
+
+[node name="Pitch" type="StaticBody3D" parent="." unique_id=197981384]
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_naajo")
+script = ExtResource("2_pitch")
+
+[node name="GoalArea_TeamA" type="Area3D" parent="Pitch" unique_id=1750730358]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.2, 51.6)
+collision_layer = 16
+collision_mask = 4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pitch/GoalArea_TeamA" unique_id=2084021959]
+shape = SubResource("BoxShape3D_goal")
+
+[node name="GoalArea_TeamB" type="Area3D" parent="Pitch" unique_id=1332259011]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.2, -51.6)
+collision_layer = 16
+collision_mask = 4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pitch/GoalArea_TeamB" unique_id=887437752]
+shape = SubResource("BoxShape3D_goal")
+
+[node name="BoostPads" type="Node3D" parent="." unique_id=1945938560]
+
+[node name="PadCorner_BL" parent="BoostPads" unique_id=1944133793 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 0, 38)
+
+[node name="PadCorner_BR" parent="BoostPads" unique_id=1442822017 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24, 0, 38)
+
+[node name="PadMid_L" parent="BoostPads" unique_id=1567575108 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -27, 0, 0)
+
+[node name="PadMid_R" parent="BoostPads" unique_id=1961970834 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 27, 0, 0)
+
+[node name="PadCorner_OL" parent="BoostPads" unique_id=594227536 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 0, -38)
+
+[node name="PadCorner_OR" parent="BoostPads" unique_id=1351787458 instance=ExtResource("9_pad")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 24, 0, -38)
+
+[node name="Ball" type="RigidBody3D" parent="." unique_id=534120285 groups=["ball"]]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+collision_layer = 4
+collision_mask = 7
+mass = 30.0
+physics_material_override = SubResource("PhysicsMaterial_ball")
+can_sleep = false
+continuous_cd = true
+linear_damp = 0.08
+angular_damp = 0.14
+script = ExtResource("3_ball")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Ball" unique_id=1469579968]
+shape = SubResource("SphereShape3D_ball")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Ball" unique_id=64357210]
+material_override = SubResource("StandardMaterial3D_ball")
+mesh = SubResource("SphereMesh_ball")
+
+[node name="Car" type="RigidBody3D" parent="." unique_id=353836556]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 22)
+collision_layer = 2
+collision_mask = 5
+mass = 150.0
+physics_material_override = SubResource("PhysicsMaterial_car")
+center_of_mass_mode = 1
+center_of_mass = Vector3(0, -0.45, 0)
+can_sleep = false
+continuous_cd = true
+linear_damp = 0.12
+angular_damp = 2.6
+script = ExtResource("4_car")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Car" unique_id=1477747919]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
+shape = SubResource("BoxShape3D_car")
+
+[node name="BodyMesh" type="Node3D" parent="Car" unique_id=262642018]
+
+[node name="Chassis" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=121313782]
+material_override = SubResource("StandardMaterial3D_car_body")
+mesh = SubResource("BoxMesh_chassis")
+
+[node name="HoodAccent" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1377465836]
+transform = Transform3D(1, 0, 0, 0, 0.984808, -0.173648, 0, 0.173648, 0.984808, 0, 0.28, -1.08)
+material_override = SubResource("StandardMaterial3D_car_accent")
+mesh = SubResource("BoxMesh_hood")
+
+[node name="Cabin" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1537293722]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0.18)
+material_override = SubResource("StandardMaterial3D_glass")
+mesh = SubResource("BoxMesh_cabin")
+
+[node name="SpoilerWing" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=563549094]
+transform = Transform3D(1, 0, 0, 0, 0.984808, -0.173648, 0, 0.173648, 0.984808, 0, 0.68, 1.72)
+material_override = SubResource("StandardMaterial3D_car_accent")
+mesh = SubResource("BoxMesh_spoiler")
+
+[node name="SpoilerStrutL" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1642467120]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.62, 0.48, 1.66)
+material_override = SubResource("StandardMaterial3D_car_accent")
+mesh = SubResource("BoxMesh_strut")
+
+[node name="SpoilerStrutR" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1238214189]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.62, 0.48, 1.66)
+material_override = SubResource("StandardMaterial3D_car_accent")
+mesh = SubResource("BoxMesh_strut")
+
+[node name="HeadlightL" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1485057751]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.62, 0.06, -1.9)
+material_override = SubResource("StandardMaterial3D_headlight")
+mesh = SubResource("BoxMesh_light")
+
+[node name="HeadlightR" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=25178438]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.62, 0.06, -1.9)
+material_override = SubResource("StandardMaterial3D_headlight")
+mesh = SubResource("BoxMesh_light")
+
+[node name="ThrusterGlow" type="MeshInstance3D" parent="Car/BodyMesh" unique_id=1673723812]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, -0.02, 1.94)
+material_override = SubResource("StandardMaterial3D_thruster")
+mesh = SubResource("CylinderMesh_thruster")
+
+[node name="WheelFL" type="Node3D" parent="Car/BodyMesh" unique_id=1102917611]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.04, -0.32, -1.24)
+
+[node name="Tire" type="MeshInstance3D" parent="Car/BodyMesh/WheelFL" unique_id=792819396]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_tire")
+mesh = SubResource("CylinderMesh_wheel")
+
+[node name="Rim" type="MeshInstance3D" parent="Car/BodyMesh/WheelFL" unique_id=932870630]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_rim")
+mesh = SubResource("CylinderMesh_rim")
+
+[node name="WheelFR" type="Node3D" parent="Car/BodyMesh" unique_id=1412349528]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.04, -0.32, -1.24)
+
+[node name="Tire" type="MeshInstance3D" parent="Car/BodyMesh/WheelFR" unique_id=444795809]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_tire")
+mesh = SubResource("CylinderMesh_wheel")
+
+[node name="Rim" type="MeshInstance3D" parent="Car/BodyMesh/WheelFR" unique_id=311049045]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_rim")
+mesh = SubResource("CylinderMesh_rim")
+
+[node name="WheelRL" type="Node3D" parent="Car/BodyMesh" unique_id=700364646]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.04, -0.32, 1.24)
+
+[node name="Tire" type="MeshInstance3D" parent="Car/BodyMesh/WheelRL" unique_id=1519596517]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_tire")
+mesh = SubResource("CylinderMesh_wheel")
+
+[node name="Rim" type="MeshInstance3D" parent="Car/BodyMesh/WheelRL" unique_id=1693473446]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_rim")
+mesh = SubResource("CylinderMesh_rim")
+
+[node name="WheelRR" type="Node3D" parent="Car/BodyMesh" unique_id=204932798]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.04, -0.32, 1.24)
+
+[node name="Tire" type="MeshInstance3D" parent="Car/BodyMesh/WheelRR" unique_id=823537545]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_tire")
+mesh = SubResource("CylinderMesh_wheel")
+
+[node name="Rim" type="MeshInstance3D" parent="Car/BodyMesh/WheelRR" unique_id=1118429961]
+transform = Transform3D(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_rim")
+mesh = SubResource("CylinderMesh_rim")
+
+[node name="WheelRaycasts" type="Node3D" parent="Car" unique_id=1998484978]
+
+[node name="RayFL" type="RayCast3D" parent="Car/WheelRaycasts" unique_id=1887248625]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.92, 0.02, -1.24)
+target_position = Vector3(0, -1.1, 0)
+
+[node name="RayFR" type="RayCast3D" parent="Car/WheelRaycasts" unique_id=1300698691]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.92, 0.02, -1.24)
+target_position = Vector3(0, -1.1, 0)
+
+[node name="RayRL" type="RayCast3D" parent="Car/WheelRaycasts" unique_id=1129969982]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.92, 0.02, 1.24)
+target_position = Vector3(0, -1.1, 0)
+
+[node name="RayRR" type="RayCast3D" parent="Car/WheelRaycasts" unique_id=1456089199]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.92, 0.02, 1.24)
+target_position = Vector3(0, -1.1, 0)
+
+[node name="FrontBumperArea" type="Area3D" parent="Car" unique_id=851370306]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.06, -1.95)
+collision_layer = 0
+collision_mask = 4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Car/FrontBumperArea" unique_id=172136349]
+shape = SubResource("BoxShape3D_bumper")
+
+[node name="BoostParticles" type="CPUParticles3D" parent="Car" unique_id=570638470]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.02, 2.08)
+material_override = SubResource("StandardMaterial3D_boost_fx")
+emitting = false
+amount = 28
+lifetime = 0.28
+mesh = SubResource("BoxMesh_boost_fx")
+direction = Vector3(0, 0.1, 1)
+spread = 18.0
+gravity = Vector3(0, 0, 0)
+initial_velocity_min = 9.0
+initial_velocity_max = 16.0
+scale_amount_min = 0.6
+scale_amount_max = 1.2
+color = Color(1, 0.68, 0.16, 1)
+
+[node name="CameraPivot" type="Node3D" parent="Car" unique_id=1939224947]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.8, 31.5)
+script = ExtResource("5_cam")
+car_path = NodePath("..")
+ball_path = NodePath("../../Ball")
+
+[node name="Camera3D" type="Camera3D" parent="Car/CameraPivot" unique_id=1289819373]
+current = true
+fov = 72.0
+far = 350.0
+
+[node name="GoalBurst" type="CPUParticles3D" parent="." unique_id=692595228]
+material_override = SubResource("StandardMaterial3D_goal_fx")
+emitting = false
+amount = 72
+lifetime = 1.25
+one_shot = true
+explosiveness = 0.92
+mesh = SubResource("SphereMesh_goal_fx")
+direction = Vector3(0, 0.6, 0)
+spread = 180.0
+gravity = Vector3(0, -12, 0)
+initial_velocity_min = 12.0
+initial_velocity_max = 34.0
+scale_amount_min = 0.6
+scale_amount_max = 1.6
+
+[node name="UI" type="CanvasLayer" parent="." unique_id=1428769546]
+script = ExtResource("6_hud")
+
+[node name="Scoreboard" type="PanelContainer" parent="UI" unique_id=65144306]
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -150.0
+offset_top = 14.0
+offset_right = 150.0
+offset_bottom = 66.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Row" type="HBoxContainer" parent="UI/Scoreboard" unique_id=400143226]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="BlueBox" type="PanelContainer" parent="UI/Scoreboard/Row" unique_id=48522459]
+custom_minimum_size = Vector2(72, 40)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_blue")
+
+[node name="BlueScore" type="Label" parent="UI/Scoreboard/Row/BlueBox" unique_id=1207429564]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="ClockBox" type="PanelContainer" parent="UI/Scoreboard/Row" unique_id=1844754924]
+custom_minimum_size = Vector2(110, 40)
+layout_mode = 2
+
+[node name="ClockLabel" type="Label" parent="UI/Scoreboard/Row/ClockBox" unique_id=2002502573]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "5:00"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="OrangeBox" type="PanelContainer" parent="UI/Scoreboard/Row" unique_id=539484914]
+custom_minimum_size = Vector2(72, 40)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_orange")
+
+[node name="OrangeScore" type="Label" parent="UI/Scoreboard/Row/OrangeBox" unique_id=132246405]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="TopLeftControls" type="HBoxContainer" parent="UI" unique_id=1342571562]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 240.0
+offset_bottom = 52.0
+theme_override_constants/separation = 8
+
+[node name="ResetButton" type="Button" parent="UI/TopLeftControls" unique_id=1987574026]
+layout_mode = 2
+focus_mode = 0
+text = "Reset [R]"
+
+[node name="TouchToggleButton" type="Button" parent="UI/TopLeftControls" unique_id=115110313]
+layout_mode = 2
+focus_mode = 0
+text = "Touch UI [T]"
+
+[node name="TopRightPanel" type="PanelContainer" parent="UI" unique_id=1837054427]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -196.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 54.0
+grow_horizontal = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="CamLabel" type="Label" parent="UI/TopRightPanel" unique_id=1591341137]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "BALL CAM [F/Y]"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="BoostMeter" type="PanelContainer" parent="UI" unique_id=579179109]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -224.0
+offset_top = -82.0
+offset_right = -18.0
+offset_bottom = -18.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_panel")
+
+[node name="Margin" type="MarginContainer" parent="UI/BoostMeter" unique_id=399540589]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 10
+
+[node name="VBox" type="VBoxContainer" parent="UI/BoostMeter/Margin" unique_id=765028545]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Header" type="HBoxContainer" parent="UI/BoostMeter/Margin/VBox" unique_id=1962795150]
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="UI/BoostMeter/Margin/VBox/Header" unique_id=1822081774]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 13
+text = "BOOST"
+
+[node name="ValueLabel" type="Label" parent="UI/BoostMeter/Margin/VBox/Header" unique_id=1973204112]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "100"
+horizontal_alignment = 2
+
+[node name="Bar" type="ProgressBar" parent="UI/BoostMeter/Margin/VBox" unique_id=480449647]
+custom_minimum_size = Vector2(0, 16)
+layout_mode = 2
+value = 100.0
+show_percentage = false
+
+[node name="BannerLabel" type="Label" parent="UI" unique_id=1857973371]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -360.0
+offset_top = -140.0
+offset_right = 360.0
+offset_bottom = -60.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 44
+text = "BLUE SCORES!"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="TouchControls" type="Control" parent="UI" unique_id=43820884]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("7_touch")
+
+[node name="VirtualJoystick" type="Control" parent="UI/TouchControls" unique_id=1393805672]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 36.0
+offset_top = -216.0
+offset_right = 216.0
+offset_bottom = -36.0
+grow_vertical = 0
+script = ExtResource("8_joy")
+
+[node name="ActionPad" type="Control" parent="UI/TouchControls" unique_id=1800722209]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -320.0
+offset_top = -270.0
+offset_right = -24.0
+offset_bottom = -90.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="BoostButton" type="Button" parent="UI/TouchControls/ActionPad" unique_id=492527804]
+layout_mode = 0
+offset_left = 186.0
+offset_top = 74.0
+offset_right = 286.0
+offset_bottom = 166.0
+text = "BOOST"
+
+[node name="JumpButton" type="Button" parent="UI/TouchControls/ActionPad" unique_id=867159251]
+layout_mode = 0
+offset_left = 74.0
+offset_top = 92.0
+offset_right = 168.0
+offset_bottom = 172.0
+text = "JUMP"
+
+[node name="HandbrakeButton" type="Button" parent="UI/TouchControls/ActionPad" unique_id=515077520]
+layout_mode = 0
+offset_left = 12.0
+offset_top = 10.0
+offset_right = 112.0
+offset_bottom = 72.0
+text = "DRIFT"
+
+[node name="CamButton" type="Button" parent="UI/TouchControls/ActionPad" unique_id=156776644]
+layout_mode = 0
+offset_left = 136.0
+offset_top = 6.0
+offset_right = 236.0
+offset_bottom = 62.0
+text = "CAM"

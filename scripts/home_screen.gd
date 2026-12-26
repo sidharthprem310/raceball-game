@@ -1,0 +1,1326 @@
+class_name HomeScreen
+extends Node3D
+## RaceBall Home Screen with a live orbiting 3D stadium & animated hero ball/car preview,
+## arranged glass menu navigation, Online/Room/Local/AI modal, Save/Load slots,
+## Achievements viewer, Settings, Garage, Game Info, Credits, T&C, and Exit Confirmation.
+
+const ARENA_SCENE := "res://scenes/arena.tscn"
+
+var _orbit_angle: float = 0.45
+var _camera: Camera3D
+var _demo_ball: MeshInstance3D
+var _demo_car_blue: Node3D
+var _demo_car_orange: Node3D
+
+var _content_panel: PanelContainer
+var _pages: Dictionary = {}
+var _nav_buttons: Dictionary = {}
+var _active_page: String = ""
+var _status_toast: Label
+var _toast_timer: float = 0.0
+var _progress_summary: Label
+var _corner_stats_label: Label
+var _exit_dialog: ConfirmationDialog
+var _delete_dialog: ConfirmationDialog
+var _pending_delete_slot: int = -1
+
+var _slot_labels: Dictionary = {}
+var _ach_container: VBoxContainer
+var _garage_points_label: Label
+var _garage_upgrade_labels: Dictionary = {}
+var _garage_upgrade_btns: Dictionary = {}
+
+var _room_name_input: LineEdit
+var _host_name_input: LineEdit
+var _region_host_opt: OptionButton
+var _room_pin_input: LineEdit
+var _region_filter_opt: OptionButton
+var _rooms_list_box: VBoxContainer
+var _ip_input: LineEdit
+var _port_input: LineEdit
+var _join_pin_input: LineEdit
+var _net_status: Label
+var _shield_status: Label
+var _pin_dialog: ConfirmationDialog
+var _pin_prompt_input: LineEdit
+var _pending_join_room: Dictionary = {}
+var _network: NetworkManager
+var _sound: SoundManager
+
+var _style_panel: StyleBoxFlat
+var _style_btn: StyleBoxFlat
+var _style_btn_primary: StyleBoxFlat
+var _style_card: StyleBoxFlat
+
+
+func _ready() -> void:
+	get_tree().paused = false
+	_sound = SoundManager.new()
+	add_child(_sound)
+	_network = NetworkManager.new()
+	add_child(_network)
+	_network.status_changed.connect(_on_network_status)
+	_network.rooms_updated.connect(func(_r: Array[Dictionary]) -> void: _refresh_discovered_rooms())
+	_network.security_alert.connect(func(msg: String) -> void:
+		_show_toast("ANTI-BOT: " + msg)
+		_refresh_shield_status()
+	)
+
+	_init_styles()
+	_build_live_3d_preview()
+	_build_ui()
+	_close_overlay()
+	GameSettings.progress_changed.connect(func(_p: int, _x: int) -> void: _refresh_progress())
+	_refresh_progress()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _active_page != "" and event.is_action_pressed("pause_menu"):
+		_close_overlay()
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	_orbit_angle += delta * 0.14
+	if _camera != null:
+		var r: float = 34.0
+		_camera.position = Vector3(sin(_orbit_angle) * r, 12.5 + sin(_orbit_angle * 1.7) * 2.2, cos(_orbit_angle) * 26.0)
+		_camera.look_at(Vector3(0.0, 2.2, 0.0), Vector3.UP)
+
+	var t: float = Time.get_ticks_msec() * 0.001
+	if _demo_ball != null:
+		_demo_ball.position = Vector3(sin(t * 0.85) * 14.0, 2.0 + absf(sin(t * 1.9)) * 4.5, cos(t * 0.65) * 18.0)
+		_demo_ball.rotate_x(delta * 1.6)
+		_demo_ball.rotate_z(delta * 1.1)
+
+	if _demo_car_blue != null and _demo_ball != null:
+		var b_pos: Vector3 = _demo_ball.position + Vector3(-5.0, 0.0, 6.0)
+		_demo_car_blue.position = _demo_car_blue.position.lerp(Vector3(b_pos.x, 0.75, b_pos.z), delta * 2.4)
+		var b_dir: Vector3 = (_demo_ball.position - _demo_car_blue.position)
+		b_dir.y = 0.0
+		if b_dir.length_squared() > 0.1:
+			_demo_car_blue.look_at(_demo_car_blue.position + b_dir, Vector3.UP)
+
+	if _demo_car_orange != null and _demo_ball != null:
+		var o_pos: Vector3 = _demo_ball.position + Vector3(5.5, 0.0, -7.0)
+		_demo_car_orange.position = _demo_car_orange.position.lerp(Vector3(o_pos.x, 0.75, o_pos.z), delta * 2.1)
+		var o_dir: Vector3 = (_demo_ball.position - _demo_car_orange.position)
+		o_dir.y = 0.0
+		if o_dir.length_squared() > 0.1:
+			_demo_car_orange.look_at(_demo_car_orange.position + o_dir, Vector3.UP)
+
+	if _toast_timer > 0.0:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0 and _status_toast != null:
+			_status_toast.visible = false
+
+	if _sound != null:
+		_sound.update_car_audio(0.0, false, true)
+
+
+func _build_live_3d_preview() -> void:
+	# Twilight stadium sky + light
+	var world_env := WorldEnvironment.new()
+	var env := Environment.new()
+	var sky := Sky.new()
+	var psm := ProceduralSkyMaterial.new()
+	psm.sky_top_color = Color(0.05, 0.11, 0.24)
+	psm.sky_horizon_color = Color(0.26, 0.36, 0.54)
+	psm.ground_bottom_color = Color(0.04, 0.07, 0.12)
+	sky.sky_material = psm
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.8
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	world_env.environment = env
+	add_child(world_env)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
+	sun.light_energy = 1.45
+	sun.shadow_enabled = true
+	add_child(sun)
+
+	# Reuse real PitchBuilder stadium
+	var pitch := PitchBuilder.new()
+	pitch.name = "PreviewPitch"
+	add_child(pitch)
+
+	# Pack the preview grandstands with live cheering fans!
+	var preview_crowd := CrowdManager.new()
+	preview_crowd.name = "PreviewCrowd"
+	add_child(preview_crowd)
+
+	# Animated hero ball
+	_demo_ball = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.6
+	sm.height = 3.2
+	_demo_ball.mesh = sm
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.94, 0.97, 1.0)
+	bmat.metallic = 0.35
+	bmat.roughness = 0.2
+	_demo_ball.material_override = bmat
+	var belt := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 1.52
+	tm.outer_radius = 1.66
+	belt.mesh = tm
+	var emat := StandardMaterial3D.new()
+	emat.albedo_color = Color(0.2, 0.88, 1.0)
+	emat.emission_enabled = true
+	emat.emission = Color(0.2, 0.88, 1.0)
+	emat.emission_energy_multiplier = 1.6
+	belt.material_override = emat
+	_demo_ball.add_child(belt)
+	_demo_ball.position = Vector3(0.0, 2.0, 0.0)
+	add_child(_demo_ball)
+
+	_demo_car_blue = _make_demo_car(Color(0.14, 0.50, 1.0), Color(0.2, 0.85, 1.0))
+	_demo_car_blue.position = Vector3(-8.0, 0.75, 14.0)
+	add_child(_demo_car_blue)
+
+	_demo_car_orange = _make_demo_car(Color(1.0, 0.46, 0.12), Color(1.0, 0.58, 0.16))
+	_demo_car_orange.position = Vector3(8.0, 0.75, -14.0)
+	add_child(_demo_car_orange)
+
+	_camera = Camera3D.new()
+	_camera.fov = 68.0
+	_camera.far = 360.0
+	_camera.current = true
+	add_child(_camera)
+
+
+func _make_demo_car(body_col: Color, glow_col: Color) -> Node3D:
+	var n := Node3D.new()
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.0, 0.65, 3.8)
+	body.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = body_col
+	mat.metallic = 0.5
+	mat.roughness = 0.22
+	body.material_override = mat
+	n.add_child(body)
+
+	var cabin := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(1.5, 0.5, 1.7)
+	cabin.mesh = cm
+	cabin.position = Vector3(0.0, 0.52, 0.2)
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_color = Color(0.08, 0.14, 0.24)
+	cmat.metallic = 0.65
+	cmat.roughness = 0.12
+	cabin.material_override = cmat
+	n.add_child(cabin)
+
+	var trail := MeshInstance3D.new()
+	var tm := BoxMesh.new()
+	tm.size = Vector3(0.55, 0.25, 2.2)
+	trail.mesh = tm
+	trail.position = Vector3(0.0, 0.05, 2.8)
+	var tmat := StandardMaterial3D.new()
+	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tmat.albedo_color = Color(glow_col.r, glow_col.g, glow_col.b, 0.72)
+	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	trail.material_override = tmat
+	n.add_child(trail)
+	return n
+
+
+func _init_styles() -> void:
+	_style_panel = StyleBoxFlat.new()
+	_style_panel.bg_color = Color(0.05, 0.09, 0.16, 0.78)
+	_style_panel.border_color = Color(0.24, 0.58, 1.0, 0.62)
+	_style_panel.set_border_width_all(2)
+	_style_panel.set_corner_radius_all(14)
+
+	_style_card = StyleBoxFlat.new()
+	_style_card.bg_color = Color(0.08, 0.13, 0.22, 0.88)
+	_style_card.border_color = Color(0.24, 0.45, 0.78, 0.45)
+	_style_card.set_border_width_all(1)
+	_style_card.set_corner_radius_all(10)
+
+	_style_btn = StyleBoxFlat.new()
+	_style_btn.bg_color = Color(0.11, 0.18, 0.29, 0.92)
+	_style_btn.set_corner_radius_all(8)
+	_style_btn.content_margin_left = 14
+	_style_btn.content_margin_right = 14
+	_style_btn.content_margin_top = 10
+	_style_btn.content_margin_bottom = 10
+
+	_style_btn_primary = StyleBoxFlat.new()
+	_style_btn_primary.bg_color = Color(0.16, 0.52, 0.96, 1.0)
+	_style_btn_primary.set_corner_radius_all(8)
+	_style_btn_primary.content_margin_left = 14
+	_style_btn_primary.content_margin_right = 14
+	_style_btn_primary.content_margin_top = 10
+	_style_btn_primary.content_margin_bottom = 10
+
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+
+	# Ultra-light ambient tint only — keeps the live 3D stadium video crisp & bright
+	var shade := ColorRect.new()
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color(0.02, 0.04, 0.09, 0.12)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(shade)
+
+	var outer_margin := MarginContainer.new()
+	outer_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	outer_margin.add_theme_constant_override("margin_left", 28)
+	outer_margin.add_theme_constant_override("margin_right", 28)
+	outer_margin.add_theme_constant_override("margin_top", 24)
+	outer_margin.add_theme_constant_override("margin_bottom", 24)
+	layer.add_child(outer_margin)
+
+	var main_hbox := HBoxContainer.new()
+	main_hbox.add_theme_constant_override("separation", 22)
+	outer_margin.add_child(main_hbox)
+
+	# Left Menu Rail (compact so the live 3D stadium shines across the whole viewport)
+	var rail_panel := PanelContainer.new()
+	rail_panel.custom_minimum_size = Vector2(276, 0)
+	rail_panel.add_theme_stylebox_override("panel", _style_panel)
+	main_hbox.add_child(rail_panel)
+
+	var rail_m := MarginContainer.new()
+	rail_m.add_theme_constant_override("margin_left", 18)
+	rail_m.add_theme_constant_override("margin_right", 18)
+	rail_m.add_theme_constant_override("margin_top", 18)
+	rail_m.add_theme_constant_override("margin_bottom", 18)
+	rail_panel.add_child(rail_m)
+
+	var rail := VBoxContainer.new()
+	rail.add_theme_constant_override("separation", 8)
+	rail_m.add_child(rail)
+
+	var brand := Label.new()
+	brand.text = "RACEBALL"
+	brand.add_theme_font_size_override("font_size", 36)
+	brand.modulate = Color(0.32, 0.78, 1.0)
+	rail.add_child(brand)
+
+	var tag := Label.new()
+	tag.text = "CAR-FOOTBALL ARENA  v1.0"
+	tag.add_theme_font_size_override("font_size", 11)
+	tag.modulate = Color(1.0, 0.64, 0.22)
+	rail.add_child(tag)
+
+	_progress_summary = Label.new()
+	_progress_summary.add_theme_font_size_override("font_size", 12)
+	_progress_summary.modulate = Color(0.85, 0.92, 1.0)
+	rail.add_child(_progress_summary)
+	rail.add_child(HSeparator.new())
+
+	var nav_items: Array[Array] = [
+		["play", "Play"],
+		["online", "Play Online / Rooms"],
+		["garage", "Car & Upgrades"],
+		["saves", "Save / Load Progress"],
+		["achievements", "Achievements"],
+		["settings", "Settings"],
+		["info", "Game Info"],
+		["credits", "Credits"],
+		["terms", "Terms & Conditions"],
+	]
+	for item: Array in nav_items:
+		var id: String = str(item[0])
+		var text: String = str(item[1])
+		var btn := _make_btn(text, id == "play")
+		btn.pressed.connect(func() -> void:
+			_sound.play_click()
+			if _active_page == id:
+				_close_overlay()
+			else:
+				_show_page(id)
+		)
+		rail.add_child(btn)
+		_nav_buttons[id] = btn
+
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail.add_child(spacer)
+
+	var btn_exit := _make_btn("Exit Game", false)
+	btn_exit.modulate = Color(1.0, 0.62, 0.62)
+	btn_exit.pressed.connect(func() -> void:
+		_sound.play_click()
+		_exit_dialog.popup_centered()
+	)
+	rail.add_child(btn_exit)
+
+	# Right open-space holder — content screen only appears when an option is clicked!
+	var right_space := Control.new()
+	right_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main_hbox.add_child(right_space)
+
+	_content_panel = PanelContainer.new()
+	_content_panel.visible = false
+	_content_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_content_panel.offset_left = -360.0
+	_content_panel.offset_right = 360.0
+	_content_panel.offset_top = -270.0
+	_content_panel.offset_bottom = 270.0
+	_content_panel.add_theme_stylebox_override("panel", _style_panel)
+	right_space.add_child(_content_panel)
+
+	var cm := MarginContainer.new()
+	cm.add_theme_constant_override("margin_left", 24)
+	cm.add_theme_constant_override("margin_right", 24)
+	cm.add_theme_constant_override("margin_top", 18)
+	cm.add_theme_constant_override("margin_bottom", 18)
+	_content_panel.add_child(cm)
+
+	var panel_v := VBoxContainer.new()
+	panel_v.add_theme_constant_override("separation", 10)
+	cm.add_child(panel_v)
+
+	var top_bar := HBoxContainer.new()
+	var back_btn := _make_btn("<  Back to Arena View", false)
+	back_btn.pressed.connect(func() -> void:
+		_sound.play_click()
+		_close_overlay()
+	)
+	top_bar.add_child(back_btn)
+	var tb_sp := Control.new()
+	tb_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(tb_sp)
+	var close_hint := Label.new()
+	close_hint.text = "[Esc] Close"
+	close_hint.modulate = Color(0.70, 0.80, 0.94)
+	close_hint.add_theme_font_size_override("font_size", 12)
+	top_bar.add_child(close_hint)
+	panel_v.add_child(top_bar)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel_v.add_child(scroll)
+
+	var holder := VBoxContainer.new()
+	holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(holder)
+
+	_pages["play"] = _build_play_page()
+	_pages["online"] = _build_online_page()
+	_pages["garage"] = _build_garage_page()
+	_pages["saves"] = _build_saves_page()
+	_pages["achievements"] = _build_achievements_page()
+	_pages["settings"] = _build_settings_page()
+	_pages["info"] = _build_info_page()
+	_pages["credits"] = _build_credits_page()
+	_pages["terms"] = _build_terms_page()
+
+	for k: String in _pages.keys():
+		var p: Control = _pages[k]
+		p.visible = false
+		holder.add_child(p)
+
+	# Compact corner career strip floating cleanly over the bottom-right edge
+	var corner_stats := PanelContainer.new()
+	corner_stats.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	corner_stats.offset_left = -460.0
+	corner_stats.offset_right = -28.0
+	corner_stats.offset_top = -62.0
+	corner_stats.offset_bottom = -22.0
+	corner_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	corner_stats.add_theme_stylebox_override("panel", _style_card)
+	var cs_m := MarginContainer.new()
+	cs_m.add_theme_constant_override("margin_left", 14)
+	cs_m.add_theme_constant_override("margin_right", 14)
+	cs_m.add_theme_constant_override("margin_top", 6)
+	cs_m.add_theme_constant_override("margin_bottom", 6)
+	corner_stats.add_child(cs_m)
+	_corner_stats_label = Label.new()
+	_corner_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_corner_stats_label.add_theme_font_size_override("font_size", 12)
+	cs_m.add_child(_corner_stats_label)
+	layer.add_child(corner_stats)
+
+	# Toast message bar at top center (never overlaps left rail or bottom-right stats)
+	_status_toast = Label.new()
+	_status_toast.visible = false
+	_status_toast.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_status_toast.offset_top = 18.0
+	_status_toast.offset_bottom = 48.0
+	_status_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_toast.add_theme_font_size_override("font_size", 16)
+	_status_toast.modulate = Color(1.0, 0.88, 0.28)
+	layer.add_child(_status_toast)
+
+	# Exit Confirmation Dialog
+	_exit_dialog = ConfirmationDialog.new()
+	_exit_dialog.title = "Exit RaceBall"
+	_exit_dialog.dialog_text = "Are you sure you want to exit RaceBall?\nYour latest progress is auto-saved."
+	_exit_dialog.ok_button_text = "Exit Game"
+	_exit_dialog.cancel_button_text = "Cancel"
+	_exit_dialog.confirmed.connect(func() -> void:
+		GameSettings.save_all()
+		get_tree().quit()
+	)
+	layer.add_child(_exit_dialog)
+
+	# Delete Slot Confirmation Dialog
+	_delete_dialog = ConfirmationDialog.new()
+	_delete_dialog.title = "Delete Save Slot"
+	_delete_dialog.dialog_text = "Delete this saved slot permanently?"
+	_delete_dialog.ok_button_text = "Delete"
+	_delete_dialog.confirmed.connect(func() -> void:
+		if _pending_delete_slot > 0:
+			GameSettings.delete_slot(_pending_delete_slot)
+			_refresh_slots()
+			_show_toast("Deleted Save Slot %d." % _pending_delete_slot)
+			_pending_delete_slot = -1
+	)
+	layer.add_child(_delete_dialog)
+
+	# Private Room PIN Prompt Dialog
+	_pin_dialog = ConfirmationDialog.new()
+	_pin_dialog.title = "Private Room — Enter Key (PIN)"
+	_pin_dialog.ok_button_text = "Join Room"
+	var pin_v := VBoxContainer.new()
+	var pin_lbl := Label.new()
+	pin_lbl.text = "This room requires the host's private invitation key (PIN):"
+	pin_v.add_child(pin_lbl)
+	_pin_prompt_input = LineEdit.new()
+	_pin_prompt_input.secret = true
+	_pin_prompt_input.placeholder_text = "Enter private room key / PIN"
+	pin_v.add_child(_pin_prompt_input)
+	_pin_dialog.add_child(pin_v)
+	_pin_dialog.confirmed.connect(func() -> void:
+		if not _pending_join_room.is_empty():
+			var ip_addr: String = str(_pending_join_room.get("ip", "127.0.0.1"))
+			var r_port: int = int(_pending_join_room.get("port", NetworkManager.DEFAULT_PORT))
+			var entered_pin: String = _pin_prompt_input.text.strip_edges()
+			if entered_pin.is_empty():
+				_show_toast("Private room requires a valid key/PIN!")
+				return
+			_network.join_room(ip_addr, r_port, entered_pin)
+			_pin_prompt_input.text = ""
+			_pending_join_room = {}
+	)
+	layer.add_child(_pin_dialog)
+
+
+func _close_overlay() -> void:
+	_active_page = ""
+	if _network != null:
+		_network.stop_discovery()
+	if _content_panel != null:
+		_content_panel.visible = false
+	for k: String in _pages.keys():
+		var p: Control = _pages[k]
+		p.visible = false
+	for k: String in _nav_buttons.keys():
+		var b: Button = _nav_buttons[k]
+		b.add_theme_stylebox_override("normal", _style_btn_primary if k == "play" else _style_btn)
+
+
+func _show_page(id: String) -> void:
+	_active_page = id
+	if _content_panel != null:
+		_content_panel.visible = true
+	for k: String in _pages.keys():
+		var p: Control = _pages[k]
+		p.visible = (k == id)
+	for k: String in _nav_buttons.keys():
+		var b: Button = _nav_buttons[k]
+		b.add_theme_stylebox_override("normal", _style_btn_primary if k == id else _style_btn)
+	if id == "saves":
+		_refresh_slots()
+	elif id == "achievements":
+		_refresh_achievements()
+	elif id == "garage":
+		_refresh_garage_upgrades()
+	elif id == "online":
+		if _network != null:
+			_network.start_discovery()
+		_refresh_discovered_rooms()
+		_refresh_shield_status()
+	elif _network != null:
+		_network.stop_discovery()
+
+
+func _make_btn(txt: String, primary: bool) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_stylebox_override("normal", _style_btn_primary if primary else _style_btn)
+	return b
+
+
+func _make_page_header(title_text: String) -> VBoxContainer:
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 12)
+	var h := Label.new()
+	h.text = title_text
+	h.add_theme_font_size_override("font_size", 26)
+	vb.add_child(h)
+	vb.add_child(HSeparator.new())
+	return vb
+
+
+func _show_toast(msg: String) -> void:
+	if _status_toast == null:
+		return
+	_status_toast.text = msg
+	_status_toast.visible = true
+	_toast_timer = 2.6
+
+
+func _launch_arena(mode: String, difficulty: int = -1, tutorial: bool = false) -> void:
+	GameSettings.set_game_mode(mode, difficulty, tutorial)
+	GameSettings.save_all()
+	_sound.play_click()
+	get_tree().change_scene_to_file(ARENA_SCENE)
+
+
+func _refresh_progress() -> void:
+	if _progress_summary != null:
+		var ach_done: int = GameSettings.get_unlocked_achievement_count()
+		_progress_summary.text = "XP: %d  |  Pts: %d  |  Ach: %d/%d" % [
+			GameSettings.total_xp,
+			GameSettings.upgrade_points,
+			ach_done,
+			GameSettings.ACHIEVEMENTS.size()
+		]
+	if _corner_stats_label != null:
+		_corner_stats_label.text = "Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
+			int(GameSettings.stats.get("goals_total", 0)),
+			int(GameSettings.stats.get("wins_total", 0)),
+			int(roundf(float(GameSettings.stats.get("max_shot_kmh", 0.0)))),
+			int(GameSettings.stats.get("boost_pads_collected", 0)),
+		]
+	_refresh_garage_upgrades()
+
+
+func _build_play_page() -> Control:
+	var vb := _make_page_header("Welcome to RaceBall")
+
+	var desc := Label.new()
+	desc.text = "Live 3D stadium running in the background! Jump right into a solo match, learn mechanics in the interactive tutorial, or open Play Online / Rooms to play with friends."
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.modulate = Color(0.84, 0.90, 0.98)
+	vb.add_child(desc)
+
+	var btn_solo := _make_btn("Start New Game (Solo 1v1 vs AI)", true)
+	btn_solo.custom_minimum_size = Vector2(0, 56)
+	btn_solo.add_theme_font_size_override("font_size", 19)
+	btn_solo.pressed.connect(func() -> void: _launch_arena("vs_ai", GameSettings.ai_difficulty, false))
+	vb.add_child(btn_solo)
+
+	var btn_tut := _make_btn("Practice Match & Interactive Tutorials", false)
+	btn_tut.custom_minimum_size = Vector2(0, 48)
+	btn_tut.pressed.connect(func() -> void: _launch_arena("free_play", 0, true))
+	vb.add_child(btn_tut)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var btn_local := _make_btn("Local 2P (Shared Keyboard)", false)
+	btn_local.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_local.custom_minimum_size = Vector2(0, 44)
+	btn_local.pressed.connect(func() -> void: _launch_arena("local_2p", 0, false))
+	var btn_online := _make_btn("Play Online / Create or Join Room", false)
+	btn_online.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_online.custom_minimum_size = Vector2(0, 44)
+	btn_online.pressed.connect(func() -> void: _show_page("online"))
+	row.add_child(btn_local)
+	row.add_child(btn_online)
+	vb.add_child(row)
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 12)
+	var btn_garage := _make_btn("Customize Car & Upgrades", false)
+	btn_garage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_garage.pressed.connect(func() -> void: _show_page("garage"))
+	var btn_saves := _make_btn("Retrieve / Save Progress", false)
+	btn_saves.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_saves.pressed.connect(func() -> void: _show_page("saves"))
+	row2.add_child(btn_garage)
+	row2.add_child(btn_saves)
+	vb.add_child(row2)
+
+	vb.add_child(HSeparator.new())
+	var stats_card := PanelContainer.new()
+	stats_card.add_theme_stylebox_override("panel", _style_card)
+	var sm := MarginContainer.new()
+	sm.add_theme_constant_override("margin_left", 14)
+	sm.add_theme_constant_override("margin_right", 14)
+	sm.add_theme_constant_override("margin_top", 10)
+	sm.add_theme_constant_override("margin_bottom", 10)
+	stats_card.add_child(sm)
+	var st_lbl := Label.new()
+	st_lbl.text = "Career Highlights:  Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
+		int(GameSettings.stats.get("goals_total", 0)),
+		int(GameSettings.stats.get("wins_total", 0)),
+		int(roundf(float(GameSettings.stats.get("max_shot_kmh", 0.0)))),
+		int(GameSettings.stats.get("boost_pads_collected", 0)),
+	]
+	sm.add_child(st_lbl)
+	vb.add_child(stats_card)
+	return vb
+
+
+func _build_online_page() -> Control:
+	var vb := _make_page_header("Play Online & Multiplayer Rooms")
+
+	var install_note := Label.new()
+	install_note.text = "Note: Each player needs RaceBall installed on their PC/device (same Wi-Fi/LAN for automatic region discovery; bots are strictly banned in multiplayer rooms)."
+	install_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	install_note.modulate = Color(0.84, 0.90, 0.98)
+	install_note.add_theme_font_size_override("font_size", 12)
+	vb.add_child(install_note)
+
+	# --- Anti-Bot Shield Status Bar ---
+	var shield_card := PanelContainer.new()
+	shield_card.add_theme_stylebox_override("panel", _style_card)
+	var shm := MarginContainer.new()
+	shm.add_theme_constant_override("margin_left", 12)
+	shm.add_theme_constant_override("margin_right", 12)
+	shm.add_theme_constant_override("margin_top", 8)
+	shm.add_theme_constant_override("margin_bottom", 8)
+	shield_card.add_child(shm)
+	var sh_row := HBoxContainer.new()
+	shm.add_child(sh_row)
+	_shield_status = Label.new()
+	_shield_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shield_status.add_theme_font_size_override("font_size", 12)
+	_shield_status.modulate = Color(0.40, 1.0, 0.58)
+	sh_row.add_child(_shield_status)
+	var btn_clear_bans := _make_btn("Clear Bans", false)
+	btn_clear_bans.pressed.connect(func() -> void:
+		_network.clear_bans()
+		_refresh_shield_status()
+	)
+	sh_row.add_child(btn_clear_bans)
+	vb.add_child(shield_card)
+
+	# --- Create Room (Host) ---
+	var room_box := PanelContainer.new()
+	room_box.add_theme_stylebox_override("panel", _style_card)
+	var rm := MarginContainer.new()
+	rm.add_theme_constant_override("margin_left", 14)
+	rm.add_theme_constant_override("margin_right", 14)
+	rm.add_theme_constant_override("margin_top", 12)
+	rm.add_theme_constant_override("margin_bottom", 12)
+	room_box.add_child(rm)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 8)
+	rm.add_child(rv)
+	var rl := Label.new()
+	rl.text = "Create Room (Host)"
+	rl.add_theme_font_size_override("font_size", 17)
+	rv.add_child(rl)
+
+	var rname_row := HBoxContainer.new()
+	rname_row.add_theme_constant_override("separation", 8)
+	var rn_lbl := Label.new()
+	rn_lbl.text = "Room Name:"
+	rn_lbl.custom_minimum_size = Vector2(105, 0)
+	rname_row.add_child(rn_lbl)
+	_room_name_input = LineEdit.new()
+	_room_name_input.text = "RaceBall Room 1"
+	_room_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rname_row.add_child(_room_name_input)
+	var hn_lbl := Label.new()
+	hn_lbl.text = "Host:"
+	rname_row.add_child(hn_lbl)
+	_host_name_input = LineEdit.new()
+	_host_name_input.text = "Player 1"
+	_host_name_input.custom_minimum_size = Vector2(120, 0)
+	rname_row.add_child(_host_name_input)
+	rv.add_child(rname_row)
+
+	var cfg_row := HBoxContainer.new()
+	cfg_row.add_theme_constant_override("separation", 8)
+	var reg_lbl := Label.new()
+	reg_lbl.text = "Region:"
+	reg_lbl.custom_minimum_size = Vector2(105, 0)
+	cfg_row.add_child(reg_lbl)
+	_region_host_opt = OptionButton.new()
+	_region_host_opt.focus_mode = Control.FOCUS_NONE
+	for r_str: String in NetworkManager.REGIONS:
+		if r_str != "All Regions":
+			_region_host_opt.add_item(r_str)
+	_region_host_opt.selected = 0
+	cfg_row.add_child(_region_host_opt)
+
+	var key_lbl := Label.new()
+	key_lbl.text = "Private PIN:"
+	cfg_row.add_child(key_lbl)
+	_room_pin_input = LineEdit.new()
+	_room_pin_input.secret = true
+	_room_pin_input.placeholder_text = "Optional (blank = Public)"
+	_room_pin_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cfg_row.add_child(_room_pin_input)
+	rv.add_child(cfg_row)
+
+	var host_btns := HBoxContainer.new()
+	host_btns.add_theme_constant_override("separation", 8)
+	var btn_create := _make_btn("Create Room", true)
+	btn_create.pressed.connect(func() -> void:
+		var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
+		var selected_reg: String = _region_host_opt.get_item_text(_region_host_opt.selected)
+		if _network.host_room(_room_name_input.text, _host_name_input.text, selected_reg, _room_pin_input.text, p):
+			_show_toast("Room hosted! Bots banned, PIN protected: %s" % ("YES" if _network.is_private_room else "NO"))
+	)
+	var btn_close := _make_btn("Close Room", false)
+	btn_close.pressed.connect(func() -> void:
+		_network.disconnect_session()
+		_refresh_discovered_rooms()
+	)
+	var btn_enter := _make_btn("Enter Match Arena", true)
+	btn_enter.pressed.connect(func() -> void: _launch_arena("lan", -1, false))
+	host_btns.add_child(btn_create)
+	host_btns.add_child(btn_close)
+	host_btns.add_child(btn_enter)
+	rv.add_child(host_btns)
+
+	_net_status = Label.new()
+	_net_status.text = "Status: Offline (Your LAN IP: %s)" % _network.get_local_ip()
+	_net_status.modulate = Color(0.62, 0.90, 1.0)
+	_net_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rv.add_child(_net_status)
+	vb.add_child(room_box)
+
+	# --- Region-Wise Room Discovery ---
+	var disc_box := PanelContainer.new()
+	disc_box.add_theme_stylebox_override("panel", _style_card)
+	var dm := MarginContainer.new()
+	dm.add_theme_constant_override("margin_left", 14)
+	dm.add_theme_constant_override("margin_right", 14)
+	dm.add_theme_constant_override("margin_top", 12)
+	dm.add_theme_constant_override("margin_bottom", 12)
+	disc_box.add_child(dm)
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 8)
+	dm.add_child(dv)
+
+	var d_hdr := HBoxContainer.new()
+	d_hdr.add_theme_constant_override("separation", 8)
+	var d_lbl := Label.new()
+	d_lbl.text = "Discover Rooms"
+	d_lbl.add_theme_font_size_override("font_size", 17)
+	d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d_hdr.add_child(d_lbl)
+	_region_filter_opt = OptionButton.new()
+	_region_filter_opt.focus_mode = Control.FOCUS_NONE
+	for r_str: String in NetworkManager.REGIONS:
+		_region_filter_opt.add_item(r_str)
+	_region_filter_opt.selected = 0
+	_region_filter_opt.item_selected.connect(func(_idx: int) -> void: _refresh_discovered_rooms())
+	d_hdr.add_child(_region_filter_opt)
+	var btn_ref := _make_btn("Refresh", false)
+	btn_ref.pressed.connect(func() -> void: _refresh_discovered_rooms())
+	d_hdr.add_child(btn_ref)
+	dv.add_child(d_hdr)
+
+	_rooms_list_box = VBoxContainer.new()
+	_rooms_list_box.add_theme_constant_override("separation", 6)
+	dv.add_child(_rooms_list_box)
+
+	# Manual direct IP + Port + Optional PIN fallback
+	var ip_row := HBoxContainer.new()
+	ip_row.add_theme_constant_override("separation", 8)
+	_ip_input = LineEdit.new()
+	_ip_input.text = "127.0.0.1"
+	_ip_input.placeholder_text = "Host IP"
+	_ip_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ip_row.add_child(_ip_input)
+	_port_input = LineEdit.new()
+	_port_input.text = str(NetworkManager.DEFAULT_PORT)
+	_port_input.custom_minimum_size = Vector2(72, 0)
+	ip_row.add_child(_port_input)
+	_join_pin_input = LineEdit.new()
+	_join_pin_input.secret = true
+	_join_pin_input.placeholder_text = "PIN (if private)"
+	_join_pin_input.custom_minimum_size = Vector2(120, 0)
+	ip_row.add_child(_join_pin_input)
+	var btn_direct_join := _make_btn("Direct Join", false)
+	btn_direct_join.pressed.connect(func() -> void:
+		var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
+		_network.join_room(_ip_input.text, p, _join_pin_input.text)
+	)
+	ip_row.add_child(btn_direct_join)
+	dv.add_child(ip_row)
+	vb.add_child(disc_box)
+
+	# --- Offline Modes (clearly separated from online anti-bot rooms) ---
+	var off_row := HBoxContainer.new()
+	off_row.add_theme_constant_override("separation", 8)
+	for pair: Array in [["Offline: Easy AI", 0], ["Offline: Normal AI", 1], ["Offline: Pro AI", 2]]:
+		var b := _make_btn(str(pair[0]), false)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var diff: int = int(pair[1])
+		b.pressed.connect(func() -> void: _launch_arena("vs_ai", diff, false))
+		off_row.add_child(b)
+	vb.add_child(off_row)
+
+	var btn_local := _make_btn("Play Local 2P (Shared Keyboard: P1 WASD, P2 Arrows)", false)
+	btn_local.pressed.connect(func() -> void: _launch_arena("local_2p", 0, false))
+	vb.add_child(btn_local)
+
+	_refresh_shield_status()
+	_refresh_discovered_rooms()
+	return vb
+
+
+func _refresh_shield_status() -> void:
+	if _shield_status == null or _network == null:
+		return
+	_shield_status.text = "Anti-Bot Shield: ACTIVE  |  No Bots in MP  |  SHA-256 PIN Auth  |  3-Strike Ban  |  Banned IPs: %d" % _network.get_banned_count()
+
+
+func _refresh_discovered_rooms() -> void:
+	if _rooms_list_box == null or _network == null:
+		return
+	for c: Node in _rooms_list_box.get_children():
+		_rooms_list_box.remove_child(c)
+		c.queue_free()
+
+	var reg_filter: String = "All Regions"
+	if _region_filter_opt != null and _region_filter_opt.selected >= 0:
+		reg_filter = _region_filter_opt.get_item_text(_region_filter_opt.selected)
+
+	var rooms: Array[Dictionary] = _network.get_discovered_rooms(reg_filter)
+	if rooms.is_empty():
+		var empty := Label.new()
+		empty.text = "No rooms found in '%s' yet. Hosts on your Wi-Fi/LAN appear here automatically." % reg_filter
+		empty.modulate = Color(0.72, 0.80, 0.90)
+		empty.add_theme_font_size_override("font_size", 12)
+		_rooms_list_box.add_child(empty)
+		return
+
+	for room: Dictionary in rooms:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var is_priv: bool = bool(room.get("private", false))
+		var badge := Label.new()
+		badge.text = "[PRIVATE]" if is_priv else "[PUBLIC]"
+		badge.custom_minimum_size = Vector2(78, 0)
+		badge.modulate = Color(1.0, 0.72, 0.24) if is_priv else Color(0.38, 1.0, 0.56)
+		row.add_child(badge)
+
+		var info := Label.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.text = "%s  —  Host: %s  |  %s  |  %d/%d" % [
+			str(room.get("name", "Room")),
+			str(room.get("host", "Host")),
+			str(room.get("region", "Asia")),
+			int(room.get("players", 1)),
+			int(room.get("max_players", 2)),
+		]
+		row.add_child(info)
+
+		var btn_j := _make_btn("Join" if not is_priv else "Join (PIN)", true)
+		var room_copy: Dictionary = room.duplicate()
+		btn_j.pressed.connect(func() -> void:
+			if bool(room_copy.get("private", false)):
+				_pending_join_room = room_copy
+				_pin_prompt_input.text = ""
+				_pin_dialog.popup_centered()
+			else:
+				_network.join_room(str(room_copy.get("ip", "127.0.0.1")), int(room_copy.get("port", NetworkManager.DEFAULT_PORT)), "")
+		)
+		row.add_child(btn_j)
+		_rooms_list_box.add_child(row)
+
+
+func _on_network_status(msg: String, _connected: bool) -> void:
+	if _net_status != null:
+		_net_status.text = "Status: " + msg
+
+
+func _build_saves_page() -> Control:
+	var vb := _make_page_header("Save & Retrieve Progress")
+	var note := Label.new()
+	note.text = "Your settings, upgrades, XP, stats, and achievements are auto-saved continuously. Use the 3 manual slots below to snapshot or restore your progress anytime."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate = Color(0.80, 0.88, 0.98)
+	vb.add_child(note)
+
+	for slot in range(1, GameSettings.SLOT_COUNT + 1):
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style_card)
+		var m := MarginContainer.new()
+		m.add_theme_constant_override("margin_left", 14)
+		m.add_theme_constant_override("margin_right", 14)
+		m.add_theme_constant_override("margin_top", 10)
+		m.add_theme_constant_override("margin_bottom", 10)
+		card.add_child(m)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		m.add_child(row)
+
+		var info_v := VBoxContainer.new()
+		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var s_title := Label.new()
+		s_title.text = "Save Slot %d" % slot
+		s_title.add_theme_font_size_override("font_size", 17)
+		info_v.add_child(s_title)
+		var s_desc := Label.new()
+		s_desc.add_theme_font_size_override("font_size", 12)
+		s_desc.modulate = Color(0.75, 0.84, 0.96)
+		info_v.add_child(s_desc)
+		_slot_labels[slot] = s_desc
+		row.add_child(info_v)
+
+		var btn_save := _make_btn("Save", true)
+		btn_save.pressed.connect(func() -> void:
+			GameSettings.save_to_slot(slot)
+			_refresh_slots()
+			_show_toast("Progress saved to Slot %d!" % slot)
+		)
+		var btn_load := _make_btn("Load", false)
+		btn_load.pressed.connect(func() -> void:
+			if GameSettings.load_from_slot(slot):
+				_refresh_progress()
+				_show_toast("Loaded progress from Slot %d!" % slot)
+			else:
+				_show_toast("Slot %d is empty." % slot)
+		)
+		var btn_del := _make_btn("Delete", false)
+		btn_del.modulate = Color(1.0, 0.65, 0.65)
+		btn_del.pressed.connect(func() -> void:
+			_pending_delete_slot = slot
+			_delete_dialog.popup_centered()
+		)
+		row.add_child(btn_save)
+		row.add_child(btn_load)
+		row.add_child(btn_del)
+		vb.add_child(card)
+
+	_refresh_slots()
+	return vb
+
+
+func _refresh_slots() -> void:
+	for slot: int in _slot_labels.keys():
+		var lbl: Label = _slot_labels[slot]
+		lbl.text = GameSettings.get_slot_summary(slot)
+
+
+func _build_achievements_page() -> Control:
+	var vb := _make_page_header("Achievements & Rewards")
+	_ach_container = VBoxContainer.new()
+	_ach_container.add_theme_constant_override("separation", 8)
+	vb.add_child(_ach_container)
+	_refresh_achievements()
+	return vb
+
+
+func _refresh_achievements() -> void:
+	if _ach_container == null:
+		return
+	for child: Node in _ach_container.get_children():
+		_ach_container.remove_child(child)
+		child.queue_free()
+
+	for ach: Dictionary in GameSettings.ACHIEVEMENTS:
+		var aid: String = str(ach["id"])
+		var unlocked: bool = bool(GameSettings.unlocked_achievements.get(aid, false))
+		var cur: float = GameSettings.get_stat_progress_value(str(ach["stat"]))
+		var tgt: float = float(ach["target"])
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style_card)
+		var m := MarginContainer.new()
+		m.add_theme_constant_override("margin_left", 14)
+		m.add_theme_constant_override("margin_right", 14)
+		m.add_theme_constant_override("margin_top", 8)
+		m.add_theme_constant_override("margin_bottom", 8)
+		card.add_child(m)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		m.add_child(row)
+
+		var badge := Label.new()
+		badge.text = "[UNLOCKED]" if unlocked else "[LOCKED]"
+		badge.custom_minimum_size = Vector2(96, 0)
+		badge.modulate = Color(0.38, 1.0, 0.56) if unlocked else Color(0.60, 0.68, 0.78)
+		row.add_child(badge)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var t_lbl := Label.new()
+		t_lbl.text = "%s  (+%d pt)" % [str(ach["title"]), int(ach["reward_pts"])]
+		t_lbl.add_theme_font_size_override("font_size", 15)
+		info.add_child(t_lbl)
+		var d_lbl := Label.new()
+		d_lbl.text = "%s  (%d / %d)" % [str(ach["desc"]), mini(int(cur), int(tgt)), int(tgt)]
+		d_lbl.add_theme_font_size_override("font_size", 12)
+		d_lbl.modulate = Color(0.76, 0.84, 0.94)
+		info.add_child(d_lbl)
+		row.add_child(info)
+
+		var pb := ProgressBar.new()
+		pb.custom_minimum_size = Vector2(130, 14)
+		pb.max_value = maxf(tgt, 1.0)
+		pb.value = minf(cur, tgt)
+		pb.show_percentage = false
+		row.add_child(pb)
+
+		_ach_container.add_child(card)
+
+
+func _build_garage_page() -> Control:
+	var vb := _make_page_header("Car Configuration & Performance Upgrades")
+	var paint_row := HBoxContainer.new()
+	paint_row.add_theme_constant_override("separation", 8)
+	var paints: Array[Array] = [
+		["Blue", Color(0.14, 0.48, 0.98), Color(0.08, 0.16, 0.30)],
+		["Red", Color(0.95, 0.18, 0.22), Color(0.22, 0.06, 0.08)],
+		["Lime", Color(0.22, 0.92, 0.32), Color(0.06, 0.20, 0.10)],
+		["Gold", Color(0.98, 0.72, 0.12), Color(0.22, 0.14, 0.04)],
+		["Purple", Color(0.62, 0.24, 0.98), Color(0.14, 0.06, 0.22)],
+		["White", Color(0.94, 0.96, 1.0), Color(0.15, 0.20, 0.28)],
+	]
+	for p: Array in paints:
+		var pb := _make_btn(str(p[0]), false)
+		var bc: Color = p[1]
+		var ac: Color = p[2]
+		pb.pressed.connect(func() -> void:
+			GameSettings.car_config["body_color"] = bc
+			GameSettings.car_config["accent_color"] = ac
+			GameSettings.car_config_changed.emit()
+			GameSettings.save_all()
+			_show_toast("Paint changed to %s!" % str(p[0]))
+		)
+		paint_row.add_child(pb)
+	vb.add_child(paint_row)
+
+	var upg_hdr := HBoxContainer.new()
+	var ul := Label.new()
+	ul.text = "Performance Upgrades (Max Tier 5)"
+	ul.add_theme_font_size_override("font_size", 18)
+	ul.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_hdr.add_child(ul)
+	_garage_points_label = Label.new()
+	_garage_points_label.modulate = Color(1.0, 0.86, 0.24)
+	upg_hdr.add_child(_garage_points_label)
+	vb.add_child(upg_hdr)
+
+	var upg_defs: Array[Array] = [
+		["upg_engine", "Engine & Top Speed"],
+		["upg_boost", "Turbo Boost & Efficiency"],
+		["upg_handling", "Grip & Handling"],
+		["upg_bumper", "Impact Bumper Power"],
+		["upg_air", "Air Control & Dodge"],
+	]
+	for u: Array in upg_defs:
+		var ukey: String = str(u[0])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var lbl := Label.new()
+		lbl.text = str(u[1])
+		lbl.custom_minimum_size = Vector2(230, 0)
+		row.add_child(lbl)
+		var lv := Label.new()
+		lv.custom_minimum_size = Vector2(100, 0)
+		row.add_child(lv)
+		var b := _make_btn("Upgrade", true)
+		b.pressed.connect(func() -> void:
+			if GameSettings.buy_upgrade(ukey):
+				_sound.play_boost_pad()
+				_refresh_progress()
+		)
+		row.add_child(b)
+		_garage_upgrade_labels[ukey] = lv
+		_garage_upgrade_btns[ukey] = b
+		vb.add_child(row)
+
+	var note := Label.new()
+	note.text = "Tip: Open Pause Menu → Car & Upgrades inside a match for live chassis tuning sliders (Suspension, Ride Height, Steering, Grip, Jump Power)!"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate = Color(0.75, 0.85, 0.96)
+	vb.add_child(note)
+	_refresh_garage_upgrades()
+	return vb
+
+
+func _refresh_garage_upgrades() -> void:
+	if _garage_points_label != null:
+		_garage_points_label.text = "Points: %d  |  XP: %d" % [GameSettings.upgrade_points, GameSettings.total_xp]
+	for k: String in _garage_upgrade_labels.keys():
+		var lvl: int = int(GameSettings.car_config.get(k, 1))
+		var lbl: Label = _garage_upgrade_labels[k]
+		var btn: Button = _garage_upgrade_btns[k]
+		lbl.text = "Tier %d / 5" % lvl
+		if lvl >= 5:
+			btn.text = "MAXED"
+			btn.disabled = true
+		else:
+			var cost: int = GameSettings.get_upgrade_cost(lvl)
+			btn.text = "Upgrade (%d pt)" % cost
+			btn.disabled = GameSettings.upgrade_points < cost
+
+
+func _build_settings_page() -> Control:
+	var vb := _make_page_header("Settings")
+	var btn_open_note := Label.new()
+	btn_open_note.text = "Quick Graphics, Audio, Display & Controls settings (also accessible mid-match via Pause Menu [Esc]):"
+	btn_open_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(btn_open_note)
+
+	var q_row := HBoxContainer.new()
+	q_row.add_theme_constant_override("separation", 10)
+	var ql := Label.new()
+	ql.text = "Graphics Quality:"
+	ql.custom_minimum_size = Vector2(180, 0)
+	q_row.add_child(ql)
+	for pair: Array in [["Low", 0], ["Medium", 1], ["High", 2], ["Ultra", 3]]:
+		var qb := _make_btn(str(pair[0]), int(pair[1]) == int(GameSettings.graphics["quality"]))
+		var preset: int = int(pair[1])
+		qb.pressed.connect(func() -> void:
+			GameSettings.apply_quality_preset(preset)
+			_show_toast("Graphics preset set to %s" % str(pair[0]))
+		)
+		q_row.add_child(qb)
+	vb.add_child(q_row)
+
+	var mute_cb := CheckButton.new()
+	mute_cb.text = "Mute All Audio"
+	mute_cb.button_pressed = bool(GameSettings.audio["muted"])
+	mute_cb.toggled.connect(func(v: bool) -> void:
+		GameSettings.audio["muted"] = v
+		GameSettings.apply_audio()
+		GameSettings.save_all()
+	)
+	vb.add_child(mute_cb)
+
+	var vsync_cb := CheckButton.new()
+	vsync_cb.text = "VSync"
+	vsync_cb.button_pressed = bool(GameSettings.display["vsync"])
+	vsync_cb.toggled.connect(func(v: bool) -> void:
+		GameSettings.display["vsync"] = v
+		GameSettings.apply_display()
+		GameSettings.save_all()
+	)
+	vb.add_child(vsync_cb)
+
+	var fps_cb := CheckButton.new()
+	fps_cb.text = "Show FPS Counter"
+	fps_cb.button_pressed = bool(GameSettings.display["show_fps"])
+	fps_cb.toggled.connect(func(v: bool) -> void:
+		GameSettings.display["show_fps"] = v
+		GameSettings.settings_changed.emit()
+		GameSettings.save_all()
+	)
+	vb.add_child(fps_cb)
+
+	var d_row := HBoxContainer.new()
+	d_row.add_theme_constant_override("separation", 10)
+	var dl := Label.new()
+	dl.text = "Display Mode:"
+	dl.custom_minimum_size = Vector2(180, 0)
+	d_row.add_child(dl)
+	for pair: Array in [["Windowed", 0], ["Borderless", 1], ["Fullscreen", 2]]:
+		var db := _make_btn(str(pair[0]), false)
+		var m_idx: int = int(pair[1])
+		db.pressed.connect(func() -> void:
+			GameSettings.display["window_mode"] = m_idx
+			GameSettings.apply_display()
+			GameSettings.save_all()
+		)
+		d_row.add_child(db)
+	vb.add_child(d_row)
+
+	var btn_reset_ctrl := _make_btn("Reset Controls to Default", false)
+	btn_reset_ctrl.pressed.connect(func() -> void:
+		GameSettings.reset_controls_to_default()
+		_show_toast("Controls reset to defaults.")
+	)
+	vb.add_child(btn_reset_ctrl)
+	return vb
+
+
+func _build_info_page() -> Control:
+	var vb := _make_page_header("Game Info")
+	var txt := Label.new()
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.text = """RaceBall v1.0 — Controller-Friendly Arcade Car-Football
+
+Objective:
+Drive, jump, flip, and boost your car to knock the giant ball into the opponent's goal before the 5:00 clock runs out. Tied games enter Sudden-Death Overtime!
+
+Controls (PC & Gamepad):
+• Throttle: W / Up / Right Trigger (Axis 5)
+• Reverse / Brake: S / Down / Left Trigger (Axis 4)
+• Steer: A / D / Left Stick X
+• Jump / Double-Jump Flip: Space / A (Cross)
+• Boost: Shift / E / B (Circle) / RB (R1)
+• Powerslide / Air Roll: Ctrl / Q / X (Square) / LB (L1)
+• Ball Cam Toggle: F / C / Y (Triangle)
+• Kickoff Reset: R / Back (Select)
+• Pause Menu: Esc / Start
+
+Local 2P (Orange Car):
+• Drive: Arrow Keys • Jump: Enter • Boost: / • Drift: .
+
+Mobile Controls:
+• Touch overlay with Virtual Joystick & action buttons auto-appears on touchscreens when no gamepad is connected, and auto-hides when a controller is plugged in."""
+	vb.add_child(txt)
+	return vb
+
+
+func _build_credits_page() -> Control:
+	var vb := _make_page_header("Credits")
+	var txt := Label.new()
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.text = """RaceBall
+Arcade Car-Football Arena
+
+Creator & Lead Developer:
+• Sidharth Prem
+
+Built With:
+• Godot Engine 4.7.2 (Forward+ / D3D12)
+• Jolt Physics 3D Engine
+• ENet UDP Networking (LAN Multiplayer & Room Discovery)
+• Procedural In-Memory Audio Synthesizer (AudioStreamWAV)
+• Custom @tool Stadium Pitch Builder
+
+Special Thanks:
+• The open-source Godot Engine & Jolt Physics communities.
+• Everyone playtesting RaceBall on PC, Gamepad, and Android.
+
+Copyright © 2026 Sidharth Prem"""
+	vb.add_child(txt)
+	return vb
+
+
+func _build_terms_page() -> Control:
+	var vb := _make_page_header("Terms & Conditions")
+	var txt := Label.new()
+	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	txt.text = """Terms & Conditions — RaceBall (v1.0)
+
+1. Local Data & Saves:
+RaceBall stores settings, car configurations, achievements, and manual save slots locally on your device inside Godot's user data folder (user://). No personal information is collected or uploaded to external servers.
+
+2. LAN Multiplayer:
+Room hosting and joining use direct peer-to-peer UDP connections over your local network (default port 7777). Only connect with hosts you trust.
+
+3. Software License & Warranty:
+RaceBall is provided "as is" without warranties of any kind. You are free to play, test, and customize your copy of the project on supported desktop and mobile devices.
+
+4. Community & Fair Play:
+Have fun, experiment with physics tuning, and compete fairly in local and LAN matches.
+
+Copyright © 2026 Sidharth Prem"""
+	vb.add_child(txt)
+	return vb
