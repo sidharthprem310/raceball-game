@@ -86,7 +86,7 @@ jobs:
           mkdir -p build/android "$HOME/.android" "$HOME/.config/godot"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "Using permanent signing keystore from GitHub Secrets (enables in-place Android updates)."
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/release.keystore"
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/release.keystore"
             KS_PATH="$HOME/.android/release.keystore"
             KS_USER="${KEY_ALIAS:-raceball}"
             KS_PASS="${KEYSTORE_PASS:-android}"
