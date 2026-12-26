@@ -1532,13 +1532,17 @@ func _build_settings_page() -> Control:
 	ql.text = "Graphics Quality:"
 	ql.custom_minimum_size = Vector2(180, 0)
 	q_row.add_child(ql)
+	var q_btns: Array[Button] = []
 	for pair: Array in [["Low", 0], ["Medium", 1], ["High", 2], ["Ultra", 3]]:
-		var qb := _make_btn(str(pair[0]), int(pair[1]) == int(GameSettings.graphics["quality"]))
 		var preset: int = int(pair[1])
+		var qb := _make_btn(str(pair[0]), preset == int(GameSettings.graphics["quality"]))
 		qb.pressed.connect(func() -> void:
 			GameSettings.apply_quality_preset(preset)
+			for i in range(q_btns.size()):
+				q_btns[i].add_theme_stylebox_override("normal", _style_btn_primary if i == preset else _style_btn)
 			_show_toast("Graphics preset set to %s" % str(pair[0]))
 		)
+		q_btns.append(qb)
 		q_row.add_child(qb)
 	vb.add_child(q_row)
 
@@ -1572,20 +1576,28 @@ func _build_settings_page() -> Control:
 	)
 	vb.add_child(fps_cb)
 
+	var res_opt := OptionButton.new()
 	var d_row := HBoxContainer.new()
 	d_row.add_theme_constant_override("separation", 10)
 	var dl := Label.new()
 	dl.text = "Display Mode:"
 	dl.custom_minimum_size = Vector2(180, 0)
 	d_row.add_child(dl)
+	var d_btns: Array[Button] = []
+	var cur_d_mode: int = clampi(int(GameSettings.display.get("window_mode", 0)), 0, 2)
 	for pair: Array in [["Windowed", 0], ["Borderless", 1], ["Fullscreen", 2]]:
-		var db := _make_btn(str(pair[0]), false)
 		var m_idx: int = int(pair[1])
+		var db := _make_btn(str(pair[0]), m_idx == cur_d_mode)
 		db.pressed.connect(func() -> void:
 			GameSettings.display["window_mode"] = m_idx
 			GameSettings.apply_display()
 			GameSettings.save_all()
+			for i in range(d_btns.size()):
+				d_btns[i].add_theme_stylebox_override("normal", _style_btn_primary if i == m_idx else _style_btn)
+			res_opt.disabled = (m_idx != 0)
+			_show_toast("Display mode set to %s" % str(pair[0]))
 		)
+		d_btns.append(db)
 		d_row.add_child(db)
 	vb.add_child(d_row)
 
@@ -1595,8 +1607,8 @@ func _build_settings_page() -> Control:
 	rl_lbl.text = "Game Resolution:"
 	rl_lbl.custom_minimum_size = Vector2(180, 0)
 	res_row.add_child(rl_lbl)
-	var res_opt := OptionButton.new()
 	res_opt.focus_mode = Control.FOCUS_NONE
+	res_opt.disabled = (cur_d_mode != 0)
 	for rp: Dictionary in GameSettings.RESOLUTION_PRESETS:
 		res_opt.add_item(str(rp["label"]))
 	res_opt.selected = clampi(int(GameSettings.display.get("resolution_idx", 3)), 0, GameSettings.RESOLUTION_PRESETS.size() - 1)
@@ -1695,7 +1707,7 @@ func _build_info_page() -> Control:
 	var vb := _make_page_header("Game Info")
 	var txt := Label.new()
 	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	txt.text = """RaceBall v1.0 — Controller-Friendly Arcade Car-Football
+	txt.text = """RaceBall %s — Controller-Friendly Arcade Car-Football
 
 Objective:
 Drive, jump, flip, and boost your car to knock the giant ball into the opponent's goal before the 5:00 clock runs out. Tied games enter Sudden-Death Overtime!
@@ -1718,7 +1730,7 @@ Local 2P (Orange Car):
 • Drive: Arrow Keys • Jump: Enter • Boost: / • Drift: .
 
 Mobile Controls:
-• Touch overlay with Virtual Joystick & action buttons auto-appears on touchscreens when no gamepad is connected, and auto-hides when a controller is plugged in."""
+• Touch overlay with Virtual Joystick & action buttons auto-appears on touchscreens when no gamepad is connected, and auto-hides when a controller is plugged in.""" % GameSettings.APP_VERSION
 	vb.add_child(txt)
 	return vb
 
