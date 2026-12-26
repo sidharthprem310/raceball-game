@@ -13,6 +13,7 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
+const APP_VERSION := "v1.0.3"
 const SLOT_COUNT := 3
 
 const DEFAULT_GRAPHICS := {

@@ -48,6 +48,10 @@ var _pin_prompt_input: LineEdit
 var _pending_join_room: Dictionary = {}
 var _network: NetworkManager
 var _sound: SoundManager
+var _updater: UpdateChecker
+var _update_banner_btn: Button
+var _update_url: String = ""
+var _update_status_lbl: Label
 
 var _style_panel: StyleBoxFlat
 var _style_btn: StyleBoxFlat
@@ -67,11 +71,23 @@ func _ready() -> void:
 		_show_toast("ANTI-BOT: " + msg)
 		_refresh_shield_status()
 	)
+	_updater = UpdateChecker.new()
+	add_child(_updater)
+	_updater.update_available.connect(_on_update_available)
+	_updater.up_to_date.connect(func(cur: String) -> void:
+		if _update_status_lbl != null:
+			_update_status_lbl.text = "You are on the latest version (%s)." % cur
+	)
+	_updater.check_failed.connect(func(reason: String) -> void:
+		if _update_status_lbl != null:
+			_update_status_lbl.text = reason
+	)
 
 	_init_styles()
 	_build_live_3d_preview()
 	_build_ui()
 	_close_overlay()
+	_updater.check_now()
 	GameSettings.progress_changed.connect(func(_p: int, _x: int) -> void: _refresh_progress())
 	GameSettings.profiles_changed.connect(func() -> void:
 		_refresh_progress()
@@ -328,7 +344,7 @@ func _build_ui() -> void:
 	brand.modulate = Color(0.32, 0.78, 1.0)
 	brand_col.add_child(brand)
 	var tag := Label.new()
-	tag.text = "CAR-FOOTBALL  v1.0.2"
+	tag.text = "CAR-FOOTBALL  " + GameSettings.APP_VERSION
 	tag.add_theme_font_size_override("font_size", 10)
 	tag.modulate = Color(1.0, 0.64, 0.22)
 	brand_col.add_child(tag)
@@ -468,6 +484,20 @@ func _build_ui() -> void:
 	_corner_stats_label.add_theme_font_size_override("font_size", 12)
 	cs_m.add_child(_corner_stats_label)
 	layer.add_child(corner_stats)
+
+	# Floating update alert pill (shown automatically only when a newer GitHub release exists)
+	_update_banner_btn = _make_btn("Update Available!", true)
+	_update_banner_btn.visible = false
+	_update_banner_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_update_banner_btn.offset_left = -280.0
+	_update_banner_btn.offset_right = -24.0
+	_update_banner_btn.offset_top = 24.0
+	_update_banner_btn.offset_bottom = 66.0
+	_update_banner_btn.pressed.connect(func() -> void:
+		if not _update_url.is_empty():
+			OS.shell_open(_update_url)
+	)
+	layer.add_child(_update_banner_btn)
 
 	# Toast message bar at top center (never overlaps left rail or bottom-right stats)
 	_status_toast = Label.new()
@@ -1484,7 +1514,33 @@ func _build_settings_page() -> Control:
 		_show_toast("Controls reset to defaults.")
 	)
 	vb.add_child(btn_reset_ctrl)
+
+	vb.add_child(HSeparator.new())
+	var upd_row := HBoxContainer.new()
+	upd_row.add_theme_constant_override("separation", 10)
+	var btn_check_upd := _make_btn("Check for Updates", true)
+	btn_check_upd.pressed.connect(func() -> void:
+		if _update_status_lbl != null:
+			_update_status_lbl.text = "Checking GitHub Releases..."
+		_updater.check_now()
+	)
+	upd_row.add_child(btn_check_upd)
+	_update_status_lbl = Label.new()
+	_update_status_lbl.text = "Current version: %s" % GameSettings.APP_VERSION
+	_update_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upd_row.add_child(_update_status_lbl)
+	vb.add_child(upd_row)
 	return vb
+
+
+func _on_update_available(latest_tag: String, download_url: String) -> void:
+	_update_url = download_url
+	if _update_banner_btn != null:
+		_update_banner_btn.text = "Update %s Available — Download" % latest_tag
+		_update_banner_btn.visible = true
+	if _update_status_lbl != null:
+		_update_status_lbl.text = "New update %s is available!" % latest_tag
+	_show_toast("Update %s is available on GitHub Releases!" % latest_tag)
 
 
 func _build_info_page() -> Control:
