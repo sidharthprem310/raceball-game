@@ -12,6 +12,7 @@ signal jumped(is_dodge: bool)
 
 @export_enum("p1", "p2", "ai", "remote") var control_mode: String = "p1"
 @export var use_player_config: bool = true
+@export var owner_slot: String = "p1"
 
 @export_group("Base Suspension")
 @export var rest_length: float = 0.68
@@ -595,7 +596,7 @@ func _on_bumper_body_entered(body: Node3D) -> void:
 	ball.apply_central_impulse(hit_dir * impact_force + Vector3.UP * lift_force)
 	var contact_pos: Vector3 = (global_position + ball.global_position) * 0.5
 	if ball.has_method("notify_hit"):
-		ball.notify_hit(base_speed, contact_pos)
+		ball.notify_hit(base_speed, contact_pos, owner_slot)
 
 
 func add_boost(amount: float) -> bool:

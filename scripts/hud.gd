@@ -192,12 +192,12 @@ func _process(delta: float) -> void:
 			_ach_toast.visible = false
 
 
-func _on_achievement_unlocked(_id: String, title: String, _desc: String, reward_pts: int) -> void:
+func _on_achievement_unlocked(_id: String, title: String, _desc: String, reward_pts: int, player_name: String) -> void:
 	if _ach_toast == null:
 		return
-	_ach_toast.text = "ACHIEVEMENT UNLOCKED: %s  (+%d Upgrade Pt!)" % [title, reward_pts]
+	_ach_toast.text = "%s UNLOCKED: %s  (+%d Upgrade Pt!)" % [player_name.to_upper(), title, reward_pts]
 	_ach_toast.visible = true
-	_ach_timer = 3.6
+	_ach_timer = 3.8
 
 
 func _unhandled_input(event: InputEvent) -> void:

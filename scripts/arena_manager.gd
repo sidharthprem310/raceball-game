@@ -49,6 +49,7 @@ func _ready() -> void:
 	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -22.0))
 	_ball_spawn_pos = Vector3(0.0, 1.65, 0.0)
 	if car != null:
+		car.owner_slot = "p1"
 		car.ball_ref = ball
 		car.jumped.connect(_on_car_jumped)
 		car.boost_changed.connect(_on_boost_changed_maybe_pad)
@@ -110,6 +111,7 @@ func _ready() -> void:
 			hud.add_child(_tutorial_overlay)
 
 	GameSettings.match_goals_blue = 0
+	GameSettings.match_goals_orange = 0
 	GameSettings.settings_changed.connect(_apply_scene_graphics)
 	GameSettings.team_colors_changed.connect(_on_team_colors_changed)
 	_apply_scene_graphics()
@@ -134,6 +136,7 @@ func _setup_opponent_car() -> void:
 	if opp == null:
 		return
 	opp.name = "OpponentCar"
+	opp.owner_slot = "p2"
 	opp.use_player_config = false
 	opp.control_mode = "ai"
 	opp.attack_goal_z = 48.0 # Orange attacks Blue's goal (+Z)
@@ -463,16 +466,23 @@ func _on_car_jumped(is_dodge: bool) -> void:
 			_tutorial_overlay.mark_step("dodge")
 
 
-func _on_ball_hit(hit_speed: float, _hit_pos: Vector3) -> void:
+func _on_ball_hit(hit_speed: float, _hit_pos: Vector3, hitter_slot: String) -> void:
 	if _sound != null:
 		_sound.play_ball_hit(hit_speed)
 	if camera_pivot != null:
 		camera_pivot.add_shake(clampf(hit_speed / 44.0, 0.15, 0.72))
-	GameSettings.record_stat("hits_total", 1.0)
-	GameSettings.record_stat("max_shot_kmh", hit_speed * 3.6, true)
-	if hit_speed > 20.0:
-		GameSettings.add_xp(15, 0)
-	if _tutorial_overlay != null:
+	var credit_p2: bool = (hitter_slot == "p2" and GameSettings.game_mode == "local_2p")
+	if credit_p2:
+		GameSettings.record_stat_for_slot("p2", "hits_total", 1.0)
+		GameSettings.record_stat_for_slot("p2", "max_shot_kmh", hit_speed * 3.6, true)
+		if hit_speed > 20.0:
+			GameSettings.add_xp_for_slot("p2", 15, 0)
+	else:
+		GameSettings.record_stat("hits_total", 1.0)
+		GameSettings.record_stat("max_shot_kmh", hit_speed * 3.6, true)
+		if hit_speed > 20.0:
+			GameSettings.add_xp(15, 0)
+	if _tutorial_overlay != null and not credit_p2:
 		_tutorial_overlay.mark_step("hit")
 
 
@@ -490,6 +500,10 @@ func _on_goal_team_a_entered(body: Node3D) -> void:
 	if _network != null and _network.is_client:
 		return
 	score_orange += 1
+	GameSettings.match_goals_orange = score_orange
+	if GameSettings.game_mode == "local_2p":
+		GameSettings.record_stat_for_slot("p2", "goals_total", 1.0)
+		GameSettings.add_xp_for_slot("p2", 100, 1)
 	_trigger_goal("%s SCORES!" % GameSettings.team_b_name, GameSettings.team_b_color, goal_area_a.global_position)
 
 
@@ -556,6 +570,9 @@ func _finish_match() -> void:
 	elif score_orange > score_blue:
 		winner_text = "%s WINS!" % GameSettings.team_b_name
 		color = GameSettings.team_b_color
+		if GameSettings.game_mode == "local_2p":
+			GameSettings.record_stat_for_slot("p2", "wins_total", 1.0)
+			GameSettings.add_xp_for_slot("p2", 150, 2)
 	if hud != null:
 		hud.show_banner(winner_text + "  (Press R or Menu → New Game)", color, 999.0)
 
@@ -583,6 +600,7 @@ func restart_match() -> void:
 	score_blue = 0
 	score_orange = 0
 	GameSettings.match_goals_blue = 0
+	GameSettings.match_goals_orange = 0
 	_supersonic_recorded = false
 	_last_boost_val = 100.0
 	_motivate_timer = 14.0

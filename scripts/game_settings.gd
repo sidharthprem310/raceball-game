@@ -8,9 +8,11 @@ signal car_config_changed
 signal team_colors_changed
 signal progress_changed(upgrade_points: int, xp: int)
 signal mode_changed(mode_name: String)
-signal achievement_unlocked(id: String, title: String, desc: String, reward_pts: int)
+signal achievement_unlocked(id: String, title: String, desc: String, reward_pts: int, player_name: String)
+signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
+const PROFILES_DIR := "user://profiles"
 const SLOT_COUNT := 3
 
 const DEFAULT_GRAPHICS := {
@@ -139,6 +141,11 @@ var unlocked_achievements: Dictionary = {}
 var upgrade_points: int = 8
 var total_xp: int = 0
 var match_goals_blue: int = 0
+var match_goals_orange: int = 0
+
+var active_profile_p1: String = "player_1"
+var active_profile_p2: String = "player_2"
+var profiles: Dictionary = {} # profile_id -> Dictionary {id, name, xp, upgrade_points, stats, unlocked_achievements, car_config}
 
 var game_mode: String = "vs_ai" # "free_play", "vs_ai", "local_2p", "lan"
 var ai_difficulty: int = 1 # 0=Easy, 1=Normal, 2=Pro
@@ -162,7 +169,10 @@ var _default_input_events: Dictionary = {}
 func _ready() -> void:
 	_capture_default_bindings()
 	_ensure_extra_actions()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(PROFILES_DIR))
 	load_all()
+	_ensure_default_profiles()
+	_sync_active_p1_into_live()
 	apply_graphics()
 	apply_display()
 	apply_audio()
@@ -212,10 +222,285 @@ func set_game_mode(new_mode: String, difficulty: int = -1, enable_tutorial: bool
 	mode_changed.emit(game_mode)
 
 
+# --- Per-Player Profiles (Separate Scores, XP, Upgrades & Achievements) ---
+func _profile_path(profile_id: String) -> String:
+	return "%s/%s.cfg" % [PROFILES_DIR, profile_id]
+
+
+func _ensure_default_profiles() -> void:
+	_load_all_profiles_from_disk()
+	if not profiles.has("player_1"):
+		# Seed Player 1 with any existing legacy progress so nothing is lost
+		profiles["player_1"] = {
+			"id": "player_1",
+			"name": "Sidharth",
+			"xp": total_xp,
+			"upgrade_points": upgrade_points,
+			"stats": stats.duplicate(true),
+			"unlocked_achievements": unlocked_achievements.duplicate(true),
+			"car_config": car_config.duplicate(true),
+		}
+		_save_profile("player_1")
+	if not profiles.has("player_2"):
+		profiles["player_2"] = {
+			"id": "player_2",
+			"name": "Player 2",
+			"xp": 0,
+			"upgrade_points": 8,
+			"stats": DEFAULT_STATS.duplicate(true),
+			"unlocked_achievements": {},
+			"car_config": DEFAULT_CAR.duplicate(true),
+		}
+		_save_profile("player_2")
+	if not profiles.has(active_profile_p1):
+		active_profile_p1 = "player_1"
+	if not profiles.has(active_profile_p2):
+		active_profile_p2 = "player_2" if profiles.has("player_2") else active_profile_p1
+
+
+func _sync_active_p1_into_live() -> void:
+	if not profiles.has(active_profile_p1):
+		return
+	var p: Dictionary = profiles[active_profile_p1]
+	total_xp = int(p.get("xp", 0))
+	upgrade_points = int(p.get("upgrade_points", 8))
+	stats = (p.get("stats", DEFAULT_STATS) as Dictionary).duplicate(true)
+	unlocked_achievements = (p.get("unlocked_achievements", {}) as Dictionary).duplicate(true)
+	car_config = (p.get("car_config", DEFAULT_CAR) as Dictionary).duplicate(true)
+
+
+func _commit_live_into_active_p1() -> void:
+	if not profiles.has(active_profile_p1):
+		return
+	var p: Dictionary = profiles[active_profile_p1]
+	p["xp"] = total_xp
+	p["upgrade_points"] = upgrade_points
+	p["stats"] = stats.duplicate(true)
+	p["unlocked_achievements"] = unlocked_achievements.duplicate(true)
+	p["car_config"] = car_config.duplicate(true)
+	_save_profile(active_profile_p1)
+
+
+func _save_profile(profile_id: String) -> void:
+	if not profiles.has(profile_id):
+		return
+	var p: Dictionary = profiles[profile_id]
+	var cfg := ConfigFile.new()
+	cfg.set_value("profile", "id", str(p.get("id", profile_id)))
+	cfg.set_value("profile", "name", str(p.get("name", "Player")))
+	cfg.set_value("profile", "xp", int(p.get("xp", 0)))
+	cfg.set_value("profile", "upgrade_points", int(p.get("upgrade_points", 8)))
+	var p_stats: Dictionary = p.get("stats", DEFAULT_STATS)
+	for k: String in p_stats.keys():
+		cfg.set_value("stats", k, p_stats[k])
+	var p_ach: Dictionary = p.get("unlocked_achievements", {})
+	for k: String in p_ach.keys():
+		cfg.set_value("achievements", k, p_ach[k])
+	var p_car: Dictionary = p.get("car_config", DEFAULT_CAR)
+	for k: String in p_car.keys():
+		cfg.set_value("car", k, p_car[k])
+	cfg.save(_profile_path(profile_id))
+
+
+func _load_all_profiles_from_disk() -> void:
+	profiles.clear()
+	var dir := DirAccess.open(PROFILES_DIR)
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir() and fname.ends_with(".cfg"):
+			var cfg := ConfigFile.new()
+			if cfg.load("%s/%s" % [PROFILES_DIR, fname]) == OK:
+				var pid: String = str(cfg.get_value("profile", "id", fname.trim_suffix(".cfg")))
+				var p_stats: Dictionary = DEFAULT_STATS.duplicate(true)
+				if cfg.has_section("stats"):
+					for k: String in cfg.get_section_keys("stats"):
+						p_stats[k] = cfg.get_value("stats", k, p_stats.get(k, 0))
+				var p_ach: Dictionary = {}
+				if cfg.has_section("achievements"):
+					for k: String in cfg.get_section_keys("achievements"):
+						p_ach[k] = bool(cfg.get_value("achievements", k, false))
+				var p_car: Dictionary = DEFAULT_CAR.duplicate(true)
+				if cfg.has_section("car"):
+					for k: String in cfg.get_section_keys("car"):
+						p_car[k] = cfg.get_value("car", k, p_car.get(k, null))
+				profiles[pid] = {
+					"id": pid,
+					"name": str(cfg.get_value("profile", "name", pid)),
+					"xp": int(cfg.get_value("profile", "xp", 0)),
+					"upgrade_points": int(cfg.get_value("profile", "upgrade_points", 8)),
+					"stats": p_stats,
+					"unlocked_achievements": p_ach,
+					"car_config": p_car,
+				}
+		fname = dir.get_next()
+	dir.list_dir_end()
+
+
+func get_profile_list() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for pid: String in profiles.keys():
+		out.append(profiles[pid])
+	return out
+
+
+func get_profile_name(profile_id: String) -> String:
+	if profiles.has(profile_id):
+		return str(profiles[profile_id].get("name", "Player"))
+	return "Player"
+
+
+func get_profile_achievement_count(profile_id: String) -> int:
+	if not profiles.has(profile_id):
+		return 0
+	var ach: Dictionary = profiles[profile_id].get("unlocked_achievements", {})
+	var c: int = 0
+	for k: String in ach.keys():
+		if bool(ach[k]):
+			c += 1
+	return c
+
+
+func create_profile(display_name: String) -> String:
+	var clean: String = display_name.strip_edges().left(20)
+	if clean.is_empty():
+		clean = "Player %d" % (profiles.size() + 1)
+	var slug: String = "p_%d_%d" % [Time.get_unix_time_from_system(), randi() % 999]
+	profiles[slug] = {
+		"id": slug,
+		"name": clean,
+		"xp": 0,
+		"upgrade_points": 8,
+		"stats": DEFAULT_STATS.duplicate(true),
+		"unlocked_achievements": {},
+		"car_config": DEFAULT_CAR.duplicate(true),
+	}
+	_save_profile(slug)
+	profiles_changed.emit()
+	return slug
+
+
+func delete_profile(profile_id: String) -> bool:
+	if profiles.size() <= 1 or not profiles.has(profile_id):
+		return false
+	profiles.erase(profile_id)
+	var p: String = _profile_path(profile_id)
+	if FileAccess.file_exists(p):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	var first_id: String = str(profiles.keys()[0])
+	if active_profile_p1 == profile_id:
+		active_profile_p1 = first_id
+		_sync_active_p1_into_live()
+		car_config_changed.emit()
+		progress_changed.emit(upgrade_points, total_xp)
+	if active_profile_p2 == profile_id:
+		active_profile_p2 = first_id
+	save_all()
+	profiles_changed.emit()
+	return true
+
+
+func select_p1_profile(profile_id: String) -> void:
+	if not profiles.has(profile_id):
+		return
+	_commit_live_into_active_p1()
+	active_profile_p1 = profile_id
+	_sync_active_p1_into_live()
+	save_all()
+	car_config_changed.emit()
+	progress_changed.emit(upgrade_points, total_xp)
+	profiles_changed.emit()
+
+
+func select_p2_profile(profile_id: String) -> void:
+	if not profiles.has(profile_id):
+		return
+	active_profile_p2 = profile_id
+	save_all()
+	profiles_changed.emit()
+
+
+func add_xp_for_slot(slot: String, amount: int, points_bonus: int = 0) -> void:
+	var pid: String = active_profile_p1 if slot == "p1" else active_profile_p2
+	if not profiles.has(pid):
+		return
+	if pid == active_profile_p1:
+		total_xp += amount
+		upgrade_points += points_bonus
+		_commit_live_into_active_p1()
+		progress_changed.emit(upgrade_points, total_xp)
+	else:
+		var p: Dictionary = profiles[pid]
+		p["xp"] = int(p.get("xp", 0)) + amount
+		p["upgrade_points"] = int(p.get("upgrade_points", 0)) + points_bonus
+		_save_profile(pid)
+	profiles_changed.emit()
+	save_all()
+
+
+func record_stat_for_slot(slot: String, stat_name: String, delta_amount: float = 1.0, is_max_value: bool = false) -> void:
+	var pid: String = active_profile_p1 if slot == "p1" else active_profile_p2
+	if not profiles.has(pid):
+		return
+	if pid == active_profile_p1:
+		record_stat(stat_name, delta_amount, is_max_value)
+		return
+	var p: Dictionary = profiles[pid]
+	var p_stats: Dictionary = p["stats"]
+	if is_max_value:
+		if delta_amount > float(p_stats.get(stat_name, 0.0)):
+			p_stats[stat_name] = delta_amount
+	else:
+		p_stats[stat_name] = float(p_stats.get(stat_name, 0.0)) + delta_amount
+	_check_achievements_for_profile(pid)
+	_save_profile(pid)
+	profiles_changed.emit()
+
+
+func _check_achievements_for_profile(pid: String) -> void:
+	if not profiles.has(pid):
+		return
+	var p: Dictionary = profiles[pid]
+	var p_stats: Dictionary = p["stats"]
+	var p_ach: Dictionary = p["unlocked_achievements"]
+	var p_car: Dictionary = p["car_config"]
+	var p_name: String = str(p.get("name", "Player"))
+	var changed: bool = false
+	for ach: Dictionary in ACHIEVEMENTS:
+		var aid: String = str(ach["id"])
+		if bool(p_ach.get(aid, false)):
+			continue
+		var sname: String = str(ach["stat"])
+		var val: float = 0.0
+		if sname == "match_goals":
+			val = float(match_goals_blue if pid == active_profile_p1 else match_goals_orange)
+		elif sname == "max_upgrade":
+			var best: int = 1
+			for k: String in ["upg_engine", "upg_boost", "upg_handling", "upg_bumper", "upg_air"]:
+				best = maxi(best, int(p_car.get(k, 1)))
+			val = float(best)
+		else:
+			val = float(p_stats.get(sname, 0.0))
+		if val >= float(ach["target"]):
+			p_ach[aid] = true
+			var pts: int = int(ach["reward_pts"])
+			p["upgrade_points"] = int(p.get("upgrade_points", 0)) + pts
+			p["xp"] = int(p.get("xp", 0)) + pts * 50
+			changed = true
+			achievement_unlocked.emit(aid, str(ach["title"]), str(ach["desc"]), pts, p_name)
+	if changed:
+		_save_profile(pid)
+		profiles_changed.emit()
+
+
 func add_xp(amount: int, points_bonus: int = 0) -> void:
 	total_xp += amount
 	upgrade_points += points_bonus
+	_commit_live_into_active_p1()
 	progress_changed.emit(upgrade_points, total_xp)
+	profiles_changed.emit()
 	save_all()
 
 
@@ -227,6 +512,8 @@ func record_stat(stat_name: String, delta_amount: float = 1.0, is_max_value: boo
 	else:
 		stats[stat_name] = float(stats.get(stat_name, 0.0)) + delta_amount
 	check_achievements()
+	_commit_live_into_active_p1()
+	profiles_changed.emit()
 	save_all()
 
 
@@ -243,6 +530,7 @@ func get_stat_progress_value(stat_name: String) -> float:
 
 func check_achievements() -> void:
 	var changed: bool = false
+	var p1_name: String = get_profile_name(active_profile_p1)
 	for ach: Dictionary in ACHIEVEMENTS:
 		var aid: String = str(ach["id"])
 		if bool(unlocked_achievements.get(aid, false)):
@@ -255,9 +543,11 @@ func check_achievements() -> void:
 			upgrade_points += pts
 			total_xp += pts * 50
 			changed = true
-			achievement_unlocked.emit(aid, str(ach["title"]), str(ach["desc"]), pts)
+			achievement_unlocked.emit(aid, str(ach["title"]), str(ach["desc"]), pts, p1_name)
 	if changed:
+		_commit_live_into_active_p1()
 		progress_changed.emit(upgrade_points, total_xp)
+		profiles_changed.emit()
 		save_all()
 
 
@@ -471,6 +761,8 @@ func _write_config_to(path: String, include_timestamp: bool = false) -> void:
 	cfg.set_value("mode", "ai_difficulty", ai_difficulty)
 	cfg.set_value("teams", "team_a_idx", team_a_idx)
 	cfg.set_value("teams", "team_b_idx", team_b_idx)
+	cfg.set_value("profiles", "active_p1", active_profile_p1)
+	cfg.set_value("profiles", "active_p2", active_profile_p2)
 	if include_timestamp:
 		var dt: Dictionary = Time.get_datetime_dict_from_system()
 		var stamp: String = "%04d-%02d-%02d %02d:%02d" % [
@@ -507,6 +799,8 @@ func _read_config_from(path: String) -> bool:
 	ai_difficulty = int(cfg.get_value("mode", "ai_difficulty", ai_difficulty))
 	team_a_idx = clampi(int(cfg.get_value("teams", "team_a_idx", team_a_idx)), 0, TEAM_COLOR_PRESETS.size() - 1)
 	team_b_idx = clampi(int(cfg.get_value("teams", "team_b_idx", team_b_idx)), 0, TEAM_COLOR_PRESETS.size() - 1)
+	active_profile_p1 = str(cfg.get_value("profiles", "active_p1", active_profile_p1))
+	active_profile_p2 = str(cfg.get_value("profiles", "active_p2", active_profile_p2))
 	return true
 
 

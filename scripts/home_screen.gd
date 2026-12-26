@@ -25,6 +25,8 @@ var _delete_dialog: ConfirmationDialog
 var _pending_delete_slot: int = -1
 
 var _slot_labels: Dictionary = {}
+var _profiles_list_box: VBoxContainer
+var _new_profile_input: LineEdit
 var _ach_container: VBoxContainer
 var _garage_points_label: Label
 var _garage_upgrade_labels: Dictionary = {}
@@ -71,6 +73,11 @@ func _ready() -> void:
 	_build_ui()
 	_close_overlay()
 	GameSettings.progress_changed.connect(func(_p: int, _x: int) -> void: _refresh_progress())
+	GameSettings.profiles_changed.connect(func() -> void:
+		_refresh_progress()
+		_refresh_profiles_ui()
+		_refresh_achievements()
+	)
 	_refresh_progress()
 
 
@@ -321,7 +328,7 @@ func _build_ui() -> void:
 	brand.modulate = Color(0.32, 0.78, 1.0)
 	brand_col.add_child(brand)
 	var tag := Label.new()
-	tag.text = "CAR-FOOTBALL  v1.0.1"
+	tag.text = "CAR-FOOTBALL  v1.0.2"
 	tag.add_theme_font_size_override("font_size", 10)
 	tag.modulate = Color(1.0, 0.64, 0.22)
 	brand_col.add_child(tag)
@@ -337,6 +344,7 @@ func _build_ui() -> void:
 	var nav_items: Array[Array] = [
 		["play", "Play"],
 		["online", "Play Online / Rooms"],
+		["profiles", "Player Profiles"],
 		["garage", "Car & Upgrades"],
 		["saves", "Save / Load Progress"],
 		["achievements", "Achievements"],
@@ -426,6 +434,7 @@ func _build_ui() -> void:
 
 	_pages["play"] = _build_play_page()
 	_pages["online"] = _build_online_page()
+	_pages["profiles"] = _build_profiles_page()
 	_pages["garage"] = _build_garage_page()
 	_pages["saves"] = _build_saves_page()
 	_pages["achievements"] = _build_achievements_page()
@@ -555,6 +564,8 @@ func _show_page(id: String) -> void:
 		_refresh_achievements()
 	elif id == "garage":
 		_refresh_garage_upgrades()
+	elif id == "profiles":
+		_refresh_profiles_ui()
 	elif id == "online":
 		if _network != null:
 			_network.start_discovery()
@@ -602,7 +613,9 @@ func _launch_arena(mode: String, difficulty: int = -1, tutorial: bool = false) -
 func _refresh_progress() -> void:
 	if _progress_summary != null:
 		var ach_done: int = GameSettings.get_unlocked_achievement_count()
-		_progress_summary.text = "XP: %d  |  Pts: %d  |  Ach: %d/%d" % [
+		var p1_name: String = GameSettings.get_profile_name(GameSettings.active_profile_p1)
+		_progress_summary.text = "%s  |  XP: %d  |  Pts: %d  |  Ach: %d/%d" % [
+			p1_name,
 			GameSettings.total_xp,
 			GameSettings.upgrade_points,
 			ach_done,
@@ -1056,6 +1069,120 @@ func _refresh_slots() -> void:
 	for slot: int in _slot_labels.keys():
 		var lbl: Label = _slot_labels[slot]
 		lbl.text = GameSettings.get_slot_summary(slot)
+
+
+func _build_profiles_page() -> Control:
+	var vb := _make_page_header("Player Profiles (Per-Player Scores & Achievements)")
+	var desc := Label.new()
+	desc.text = "Each player gets their own separate XP, Upgrade Points, Car Upgrades, Career Stats, and Achievements! Select P1 (Home/Solo) and P2 (Local 2P Away) below."
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.modulate = Color(0.82, 0.90, 0.98)
+	vb.add_child(desc)
+
+	var add_row := HBoxContainer.new()
+	add_row.add_theme_constant_override("separation", 8)
+	_new_profile_input = LineEdit.new()
+	_new_profile_input.placeholder_text = "Enter new player name..."
+	_new_profile_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_row.add_child(_new_profile_input)
+	var btn_add := _make_btn("Create Player", true)
+	btn_add.pressed.connect(func() -> void:
+		var nm: String = _new_profile_input.text.strip_edges()
+		if nm.is_empty():
+			_show_toast("Please enter a player name.")
+			return
+		var new_id: String = GameSettings.create_profile(nm)
+		_new_profile_input.text = ""
+		GameSettings.select_p1_profile(new_id)
+		_show_toast("Created & selected profile: %s" % nm)
+	)
+	add_row.add_child(btn_add)
+	vb.add_child(add_row)
+
+	_profiles_list_box = VBoxContainer.new()
+	_profiles_list_box.add_theme_constant_override("separation", 8)
+	vb.add_child(_profiles_list_box)
+	_refresh_profiles_ui()
+	return vb
+
+
+func _refresh_profiles_ui() -> void:
+	if _profiles_list_box == null:
+		return
+	for c: Node in _profiles_list_box.get_children():
+		_profiles_list_box.remove_child(c)
+		c.queue_free()
+
+	for p: Dictionary in GameSettings.get_profile_list():
+		var pid: String = str(p["id"])
+		var pname: String = str(p.get("name", pid))
+		var is_p1: bool = (pid == GameSettings.active_profile_p1)
+		var is_p2: bool = (pid == GameSettings.active_profile_p2)
+		var p_stats: Dictionary = p.get("stats", {})
+		var ach_count: int = GameSettings.get_profile_achievement_count(pid)
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style_card)
+		var m := MarginContainer.new()
+		m.add_theme_constant_override("margin_left", 14)
+		m.add_theme_constant_override("margin_right", 14)
+		m.add_theme_constant_override("margin_top", 10)
+		m.add_theme_constant_override("margin_bottom", 10)
+		card.add_child(m)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		m.add_child(row)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tags: String = ""
+		if is_p1:
+			tags += " [P1 HOME]"
+		if is_p2:
+			tags += " [P2 AWAY]"
+		var t := Label.new()
+		t.text = "%s%s" % [pname, tags]
+		t.add_theme_font_size_override("font_size", 16)
+		t.modulate = Color(0.38, 0.86, 1.0) if is_p1 else (Color(1.0, 0.68, 0.28) if is_p2 else Color(0.95, 0.97, 1.0))
+		info.add_child(t)
+		var sub := Label.new()
+		sub.text = "XP: %d  |  Pts: %d  |  Goals: %d  |  Wins: %d  |  Ach: %d/%d" % [
+			int(p.get("xp", 0)),
+			int(p.get("upgrade_points", 0)),
+			int(p_stats.get("goals_total", 0)),
+			int(p_stats.get("wins_total", 0)),
+			ach_count,
+			GameSettings.ACHIEVEMENTS.size(),
+		]
+		sub.add_theme_font_size_override("font_size", 12)
+		sub.modulate = Color(0.76, 0.84, 0.94)
+		info.add_child(sub)
+		row.add_child(info)
+
+		var btn_p1 := _make_btn("Set P1", is_p1)
+		btn_p1.pressed.connect(func() -> void:
+			GameSettings.select_p1_profile(pid)
+			_show_toast("%s set as Player 1 (Home/Solo)" % pname)
+		)
+		var btn_p2 := _make_btn("Set P2", is_p2)
+		btn_p2.pressed.connect(func() -> void:
+			GameSettings.select_p2_profile(pid)
+			_show_toast("%s set as Player 2 (Local 2P)" % pname)
+		)
+		row.add_child(btn_p1)
+		row.add_child(btn_p2)
+
+		if GameSettings.profiles.size() > 1:
+			var btn_del := _make_btn("Del", false)
+			btn_del.modulate = Color(1.0, 0.62, 0.62)
+			btn_del.pressed.connect(func() -> void:
+				GameSettings.delete_profile(pid)
+				_show_toast("Deleted profile: %s" % pname)
+			)
+			row.add_child(btn_del)
+
+		_profiles_list_box.add_child(card)
 
 
 func _build_achievements_page() -> Control:

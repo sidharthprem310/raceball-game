@@ -3,7 +3,7 @@ extends RigidBody3D
 ## Upgraded arcade football with spin belts, speed trail, hit spark bursts,
 ## subtle Magnus curve spin physics, and ground height indicator ring.
 
-signal ball_hit(hit_speed: float, hit_pos: Vector3)
+signal ball_hit(hit_speed: float, hit_pos: Vector3, hitter_slot: String)
 
 @export var ball_radius: float = 1.6
 @export var ball_bounce: float = 0.62
@@ -13,6 +13,7 @@ signal ball_hit(hit_speed: float, hit_pos: Vector3)
 @export var magnus_strength: float = 0.14
 
 var last_hit_speed_kmh: float = 0.0
+var last_hit_slot: String = ""
 var _spawn_position: Vector3 = Vector3(0.0, 1.65, 0.0)
 var _ground_ring: MeshInstance3D
 var _ball_mesh: MeshInstance3D
@@ -183,15 +184,16 @@ func _physics_process(delta: float) -> void:
 			_equator_mat.emission = Color(0.22, 0.86, 1.0).lerp(Color(1.0, 0.92, 0.32), t)
 
 
-func notify_hit(hit_speed: float, hit_pos: Vector3 = Vector3.INF) -> void:
+func notify_hit(hit_speed: float, hit_pos: Vector3 = Vector3.INF, hitter_slot: String = "p1") -> void:
 	_flash_timer = hit_flash_duration
 	last_hit_speed_kmh = hit_speed * 3.6
+	last_hit_slot = hitter_slot
 	var spark_pos: Vector3 = global_position if hit_pos == Vector3.INF else hit_pos
 	if _hit_sparks != null:
 		_hit_sparks.global_position = spark_pos
 		_hit_sparks.restart()
 		_hit_sparks.emitting = true
-	ball_hit.emit(hit_speed, spark_pos)
+	ball_hit.emit(hit_speed, spark_pos, hitter_slot)
 
 
 func reset_ball(pos: Vector3 = Vector3.INF) -> void:
@@ -205,5 +207,6 @@ func reset_ball(pos: Vector3 = Vector3.INF) -> void:
 	angular_velocity = Vector3.ZERO
 	sleeping = false
 	last_hit_speed_kmh = 0.0
+	last_hit_slot = ""
 	if _trail_particles != null:
 		_trail_particles.emitting = false
