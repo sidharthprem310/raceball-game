@@ -66,8 +66,61 @@ func _ready() -> void:
 	_create_multimeshes()
 	_create_confetti_bursts()
 	_create_chant_ribbons()
-	show_chant("blue", "LET'S GO BLUE!", 4.0)
-	show_chant("orange", "LET'S GO ORANGE!", 4.0)
+	apply_team_colors()
+	GameSettings.team_colors_changed.connect(apply_team_colors)
+	show_chant("blue", "LET'S GO %s!" % GameSettings.team_a_name, 4.0)
+	show_chant("orange", "LET'S GO %s!" % GameSettings.team_b_name, 4.0)
+
+
+func apply_team_colors() -> void:
+	var ca: Color = GameSettings.team_a_color
+	var cb: Color = GameSettings.team_b_color
+	if _blue_mm != null:
+		var bm := _blue_mm.material_override as StandardMaterial3D
+		if bm != null:
+			bm.albedo_color = ca
+			bm.emission = ca.darkened(0.18)
+	if _orange_mm != null:
+		var om := _orange_mm.material_override as StandardMaterial3D
+		if om != null:
+			om.albedo_color = cb
+			om.emission = cb.darkened(0.18)
+	if _blue_flags_mm != null:
+		var bfm := _blue_flags_mm.material_override as StandardMaterial3D
+		if bfm != null:
+			bfm.albedo_color = ca.lightened(0.28)
+	if _orange_flags_mm != null:
+		var ofm := _orange_flags_mm.material_override as StandardMaterial3D
+		if ofm != null:
+			ofm.albedo_color = cb.lightened(0.28)
+	if _confetti_blue != null:
+		var cbm := _confetti_blue.material_override as StandardMaterial3D
+		if cbm != null:
+			cbm.albedo_color = ca
+	if _confetti_orange != null:
+		var com := _confetti_orange.material_override as StandardMaterial3D
+		if com != null:
+			com.albedo_color = cb
+	if _chant_label_blue != null:
+		_chant_label_blue.modulate = ca.lightened(0.25)
+	if _chant_label_orange != null:
+		_chant_label_orange.modulate = cb.lightened(0.25)
+
+
+func reset_crowd() -> void:
+	_blue_cheer_timer = 0.0
+	_orange_cheer_timer = 0.0
+	_blue_energy = 0.25
+	_orange_energy = 0.25
+	_chant_timer = 0.0
+	if _chant_label_blue != null:
+		_chant_label_blue.visible = false
+	if _chant_label_orange != null:
+		_chant_label_orange.visible = false
+	if _confetti_blue != null:
+		_confetti_blue.emitting = false
+	if _confetti_orange != null:
+		_confetti_orange.emitting = false
 
 
 func _build_crowd_data() -> void:
@@ -103,8 +156,8 @@ func _create_multimeshes() -> void:
 	var body_mesh := CapsuleMesh.new()
 	body_mesh.radius = 0.42
 	body_mesh.height = 1.6
-	body_mesh.radial_segments = 8
-	body_mesh.rings = 3
+	body_mesh.radial_segments = 6
+	body_mesh.rings = 2
 
 	var blue_mat := StandardMaterial3D.new()
 	blue_mat.albedo_color = Color(0.22, 0.60, 1.0)
@@ -212,10 +265,10 @@ func celebrate_goal(scoring_team: String) -> void:
 		if _confetti_blue != null:
 			_confetti_blue.restart()
 			_confetti_blue.emitting = true
-		var celeb_line: String = BLUE_CELEBRATE_LINES[randi() % BLUE_CELEBRATE_LINES.size()]
-		var mot_line: String = TEAM_ORANGE_CHANTS[randi() % TEAM_ORANGE_CHANTS.size()]
-		show_chant("blue", celeb_line, 3.6)
-		show_chant("orange", mot_line, 4.0)
+		var a_name: String = GameSettings.team_a_name
+		var b_name: String = GameSettings.team_b_name
+		show_chant("blue", "GO %s!! WHAT A GOAL!" % a_name, 3.6)
+		show_chant("orange", "COMEBACK %s! NEXT GOAL!" % b_name, 4.0)
 	else:
 		_orange_cheer_timer = 4.2
 		_orange_energy = 1.0
@@ -223,19 +276,19 @@ func celebrate_goal(scoring_team: String) -> void:
 		if _confetti_orange != null:
 			_confetti_orange.restart()
 			_confetti_orange.emitting = true
-		var celeb_line: String = ORANGE_CELEBRATE_LINES[randi() % ORANGE_CELEBRATE_LINES.size()]
-		var mot_line: String = TEAM_BLUE_CHANTS[randi() % TEAM_BLUE_CHANTS.size()]
-		show_chant("orange", celeb_line, 3.6)
-		show_chant("blue", mot_line, 4.0)
+		var a_name: String = GameSettings.team_a_name
+		var b_name: String = GameSettings.team_b_name
+		show_chant("orange", "GO %s!! BOOM!" % b_name, 3.6)
+		show_chant("blue", "PUSH UP %s! NEXT GOAL!" % a_name, 4.0)
 
 
 func motivate_team(team: String) -> void:
 	if team == "blue":
 		_blue_energy = maxf(_blue_energy, 0.72)
-		show_chant("blue", TEAM_BLUE_CHANTS[randi() % TEAM_BLUE_CHANTS.size()], 3.2)
+		show_chant("blue", "GO %s! NEXT GOAL!" % GameSettings.team_a_name, 3.2)
 	else:
 		_orange_energy = maxf(_orange_energy, 0.72)
-		show_chant("orange", TEAM_ORANGE_CHANTS[randi() % TEAM_ORANGE_CHANTS.size()], 3.2)
+		show_chant("orange", "RALLY %s! BOOST & STRIKE!" % GameSettings.team_b_name, 3.2)
 
 
 func set_ball_hype(ball_z: float) -> void:

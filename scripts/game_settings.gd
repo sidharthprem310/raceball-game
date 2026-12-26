@@ -5,6 +5,7 @@ extends Node
 
 signal settings_changed
 signal car_config_changed
+signal team_colors_changed
 signal progress_changed(upgrade_points: int, xp: int)
 signal mode_changed(mode_name: String)
 signal achievement_unlocked(id: String, title: String, desc: String, reward_pts: int)
@@ -13,12 +14,12 @@ const CONFIG_PATH := "user://raceball_settings.cfg"
 const SLOT_COUNT := 3
 
 const DEFAULT_GRAPHICS := {
-	"quality": 2, # 0=Low, 1=Medium, 2=High, 3=Ultra
+	"quality": 1, # 0=Low, 1=Medium (Balanced for normal specs), 2=High, 3=Ultra
 	"glow": true,
 	"shadows": true,
-	"msaa": 1, # 0=Off, 1=2x, 2=4x
-	"render_scale": 1.0,
-	"fps_limit": 0, # 0=Unlimited, 30, 60, 120
+	"msaa": 0, # 0=Off, 1=2x, 2=4x
+	"render_scale": 0.90,
+	"fps_limit": 60, # 0=Unlimited, 30, 60, 120
 }
 
 const DEFAULT_AUDIO := {
@@ -29,8 +30,29 @@ const DEFAULT_AUDIO := {
 	"muted": false,
 }
 
+const RESOLUTION_PRESETS: Array[Dictionary] = [
+	{"label": "Native / Auto", "size": Vector2i(0, 0)},
+	{"label": "960 x 540 (Low Spec)", "size": Vector2i(960, 540)},
+	{"label": "1024 x 576 (Compact)", "size": Vector2i(1024, 576)},
+	{"label": "1280 x 720 (HD)", "size": Vector2i(1280, 720)},
+	{"label": "1600 x 900 (HD+)", "size": Vector2i(1600, 900)},
+	{"label": "1920 x 1080 (Full HD)", "size": Vector2i(1920, 1080)},
+]
+
+const TEAM_COLOR_PRESETS: Array[Dictionary] = [
+	{"name": "BLUE", "color": Color(0.18, 0.54, 1.0)},
+	{"name": "ORANGE", "color": Color(1.0, 0.48, 0.12)},
+	{"name": "RED", "color": Color(0.95, 0.22, 0.26)},
+	{"name": "EMERALD", "color": Color(0.16, 0.88, 0.45)},
+	{"name": "PURPLE", "color": Color(0.62, 0.26, 0.98)},
+	{"name": "GOLD", "color": Color(0.98, 0.80, 0.14)},
+	{"name": "CYAN", "color": Color(0.12, 0.84, 1.0)},
+	{"name": "PINK", "color": Color(1.0, 0.30, 0.72)},
+]
+
 const DEFAULT_DISPLAY := {
 	"window_mode": 0, # 0=Windowed, 1=Borderless, 2=Fullscreen
+	"resolution_idx": 3, # Default 1280x720
 	"vsync": true,
 	"show_fps": false,
 	"fov": 74.0,
@@ -39,7 +61,10 @@ const DEFAULT_DISPLAY := {
 
 const DEFAULT_CONTROLS := {
 	"touch_mode": 0, # 0=Auto, 1=Always On, 2=Off
-	"steer_sensitivity": 1.0,
+	"steer_sensitivity": 1.10,
+	"camera_sensitivity": 1.0,
+	"air_sensitivity": 1.05,
+	"deadzone": 0.14,
 }
 
 const DEFAULT_CAR := {
@@ -118,6 +143,18 @@ var match_goals_blue: int = 0
 var game_mode: String = "vs_ai" # "free_play", "vs_ai", "local_2p", "lan"
 var ai_difficulty: int = 1 # 0=Easy, 1=Normal, 2=Pro
 var tutorial_mode: bool = false
+
+var team_a_idx: int = 0 # Blue by default (Player / Home side)
+var team_b_idx: int = 1 # Orange by default (Opponent / Away side)
+
+var team_a_name: String:
+	get: return str(TEAM_COLOR_PRESETS[clampi(team_a_idx, 0, TEAM_COLOR_PRESETS.size() - 1)]["name"])
+var team_a_color: Color:
+	get: return TEAM_COLOR_PRESETS[clampi(team_a_idx, 0, TEAM_COLOR_PRESETS.size() - 1)]["color"]
+var team_b_name: String:
+	get: return str(TEAM_COLOR_PRESETS[clampi(team_b_idx, 0, TEAM_COLOR_PRESETS.size() - 1)]["name"])
+var team_b_color: Color:
+	get: return TEAM_COLOR_PRESETS[clampi(team_b_idx, 0, TEAM_COLOR_PRESETS.size() - 1)]["color"]
 
 var _default_input_events: Dictionary = {}
 
@@ -281,6 +318,16 @@ func apply_graphics() -> void:
 	settings_changed.emit()
 
 
+func set_team_colors(a_idx: int, b_idx: int) -> void:
+	team_a_idx = clampi(a_idx, 0, TEAM_COLOR_PRESETS.size() - 1)
+	team_b_idx = clampi(b_idx, 0, TEAM_COLOR_PRESETS.size() - 1)
+	if team_a_idx == team_b_idx:
+		team_b_idx = (team_a_idx + 1) % TEAM_COLOR_PRESETS.size()
+	team_colors_changed.emit()
+	car_config_changed.emit()
+	save_all()
+
+
 func apply_display() -> void:
 	var mode_idx: int = clampi(int(display.get("window_mode", 0)), 0, 2)
 	if not OS.has_feature("mobile"):
@@ -288,6 +335,12 @@ func apply_display() -> void:
 			0:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+				var res_idx: int = clampi(int(display.get("resolution_idx", 3)), 0, RESOLUTION_PRESETS.size() - 1)
+				var target_sz: Vector2i = RESOLUTION_PRESETS[res_idx]["size"]
+				if target_sz.x > 0 and target_sz.y > 0:
+					DisplayServer.window_set_size(target_sz)
+					var screen_sz: Vector2i = DisplayServer.screen_get_size()
+					DisplayServer.window_set_position(Vector2i(int((screen_sz.x - target_sz.x) * 0.5), int((screen_sz.y - target_sz.y) * 0.5)))
 			1:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
@@ -416,6 +469,8 @@ func _write_config_to(path: String, include_timestamp: bool = false) -> void:
 	cfg.set_value("progress", "total_xp", total_xp)
 	cfg.set_value("mode", "game_mode", game_mode)
 	cfg.set_value("mode", "ai_difficulty", ai_difficulty)
+	cfg.set_value("teams", "team_a_idx", team_a_idx)
+	cfg.set_value("teams", "team_b_idx", team_b_idx)
 	if include_timestamp:
 		var dt: Dictionary = Time.get_datetime_dict_from_system()
 		var stamp: String = "%04d-%02d-%02d %02d:%02d" % [
@@ -450,6 +505,8 @@ func _read_config_from(path: String) -> bool:
 	total_xp = int(cfg.get_value("progress", "total_xp", total_xp))
 	game_mode = str(cfg.get_value("mode", "game_mode", game_mode))
 	ai_difficulty = int(cfg.get_value("mode", "ai_difficulty", ai_difficulty))
+	team_a_idx = clampi(int(cfg.get_value("teams", "team_a_idx", team_a_idx)), 0, TEAM_COLOR_PRESETS.size() - 1)
+	team_b_idx = clampi(int(cfg.get_value("teams", "team_b_idx", team_b_idx)), 0, TEAM_COLOR_PRESETS.size() - 1)
 	return true
 
 

@@ -311,7 +311,7 @@ func _build_ui() -> void:
 	rail.add_child(brand)
 
 	var tag := Label.new()
-	tag.text = "CAR-FOOTBALL ARENA  v1.0"
+	tag.text = "CAR-FOOTBALL ARENA  v1.0.1"
 	tag.add_theme_font_size_override("font_size", 11)
 	tag.modulate = Color(1.0, 0.64, 0.22)
 	rail.add_child(tag)
@@ -614,6 +614,39 @@ func _build_play_page() -> Control:
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.modulate = Color(0.84, 0.90, 0.98)
 	vb.add_child(desc)
+
+	var side_names: Array[String] = []
+	for tc: Dictionary in GameSettings.TEAM_COLOR_PRESETS:
+		side_names.append(str(tc["name"]))
+	var color_row := HBoxContainer.new()
+	color_row.add_theme_constant_override("separation", 10)
+	var a_lbl := Label.new()
+	a_lbl.text = "Your Side:"
+	color_row.add_child(a_lbl)
+	var opt_a := OptionButton.new()
+	opt_a.focus_mode = Control.FOCUS_NONE
+	for sn: String in side_names:
+		opt_a.add_item(sn)
+	opt_a.selected = GameSettings.team_a_idx
+	opt_a.item_selected.connect(func(idx: int) -> void:
+		GameSettings.set_team_colors(idx, GameSettings.team_b_idx)
+		_show_toast("Your side color: %s" % GameSettings.team_a_name)
+	)
+	color_row.add_child(opt_a)
+	var b_lbl := Label.new()
+	b_lbl.text = "Opponent:"
+	color_row.add_child(b_lbl)
+	var opt_b := OptionButton.new()
+	opt_b.focus_mode = Control.FOCUS_NONE
+	for sn: String in side_names:
+		opt_b.add_item(sn)
+	opt_b.selected = GameSettings.team_b_idx
+	opt_b.item_selected.connect(func(idx: int) -> void:
+		GameSettings.set_team_colors(GameSettings.team_a_idx, idx)
+		_show_toast("Opponent side color: %s" % GameSettings.team_b_name)
+	)
+	color_row.add_child(opt_b)
+	vb.add_child(color_row)
 
 	var btn_solo := _make_btn("Start New Game (Solo 1v1 vs AI)", true)
 	btn_solo.custom_minimum_size = Vector2(0, 56)
@@ -1238,6 +1271,73 @@ func _build_settings_page() -> Control:
 		)
 		d_row.add_child(db)
 	vb.add_child(d_row)
+
+	var res_row := HBoxContainer.new()
+	res_row.add_theme_constant_override("separation", 10)
+	var rl_lbl := Label.new()
+	rl_lbl.text = "Game Resolution:"
+	rl_lbl.custom_minimum_size = Vector2(180, 0)
+	res_row.add_child(rl_lbl)
+	var res_opt := OptionButton.new()
+	res_opt.focus_mode = Control.FOCUS_NONE
+	for rp: Dictionary in GameSettings.RESOLUTION_PRESETS:
+		res_opt.add_item(str(rp["label"]))
+	res_opt.selected = clampi(int(GameSettings.display.get("resolution_idx", 3)), 0, GameSettings.RESOLUTION_PRESETS.size() - 1)
+	res_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.display["resolution_idx"] = idx
+		GameSettings.apply_display()
+		GameSettings.save_all()
+		_show_toast("Resolution updated!")
+	)
+	res_row.add_child(res_opt)
+	vb.add_child(res_row)
+
+	var sens_row := HBoxContainer.new()
+	sens_row.add_theme_constant_override("separation", 10)
+	var sl_lbl := Label.new()
+	sl_lbl.text = "Steering Sensitivity:"
+	sl_lbl.custom_minimum_size = Vector2(180, 0)
+	sens_row.add_child(sl_lbl)
+	var sens_slider := HSlider.new()
+	sens_slider.min_value = 0.5
+	sens_slider.max_value = 2.0
+	sens_slider.step = 0.05
+	sens_slider.value = float(GameSettings.controls.get("steer_sensitivity", 1.10))
+	sens_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sens_val := Label.new()
+	sens_val.text = "%.2fx" % sens_slider.value
+	sens_slider.value_changed.connect(func(v: float) -> void:
+		sens_val.text = "%.2fx" % v
+		GameSettings.controls["steer_sensitivity"] = v
+		GameSettings.car_config_changed.emit()
+		GameSettings.save_all()
+	)
+	sens_row.add_child(sens_slider)
+	sens_row.add_child(sens_val)
+	vb.add_child(sens_row)
+
+	var cam_sens_row := HBoxContainer.new()
+	cam_sens_row.add_theme_constant_override("separation", 10)
+	var csl_lbl := Label.new()
+	csl_lbl.text = "Camera Sensitivity:"
+	csl_lbl.custom_minimum_size = Vector2(180, 0)
+	cam_sens_row.add_child(csl_lbl)
+	var cam_slider := HSlider.new()
+	cam_slider.min_value = 0.5
+	cam_slider.max_value = 2.0
+	cam_slider.step = 0.05
+	cam_slider.value = float(GameSettings.controls.get("camera_sensitivity", 1.0))
+	cam_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cam_val := Label.new()
+	cam_val.text = "%.2fx" % cam_slider.value
+	cam_slider.value_changed.connect(func(v: float) -> void:
+		cam_val.text = "%.2fx" % v
+		GameSettings.controls["camera_sensitivity"] = v
+		GameSettings.save_all()
+	)
+	cam_sens_row.add_child(cam_slider)
+	cam_sens_row.add_child(cam_val)
+	vb.add_child(cam_sens_row)
 
 	var btn_reset_ctrl := _make_btn("Reset Controls to Default", false)
 	btn_reset_ctrl.pressed.connect(func() -> void:

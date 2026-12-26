@@ -19,6 +19,8 @@ var _ach_timer: float = 0.0
 
 @onready var score_blue_label: Label = $Scoreboard/Row/BlueBox/BlueScore
 @onready var score_orange_label: Label = $Scoreboard/Row/OrangeBox/OrangeScore
+@onready var blue_box: PanelContainer = $Scoreboard/Row/BlueBox
+@onready var orange_box: PanelContainer = $Scoreboard/Row/OrangeBox
 @onready var clock_label: Label = $Scoreboard/Row/ClockBox/ClockLabel
 @onready var boost_bar: ProgressBar = $BoostMeter/Margin/VBox/Bar
 @onready var boost_value_label: Label = $BoostMeter/Margin/VBox/Header/ValueLabel
@@ -40,8 +42,23 @@ func _ready() -> void:
 	_setup_boost_bar_style()
 	_setup_extra_hud_widgets()
 	GameSettings.settings_changed.connect(_apply_hud_prefs)
+	GameSettings.team_colors_changed.connect(_apply_team_colors)
 	GameSettings.achievement_unlocked.connect(_on_achievement_unlocked)
 	_apply_hud_prefs()
+	_apply_team_colors()
+
+
+func _apply_team_colors() -> void:
+	if blue_box != null:
+		var sb_a := StyleBoxFlat.new()
+		sb_a.bg_color = GameSettings.team_a_color
+		sb_a.set_corner_radius_all(8)
+		blue_box.add_theme_stylebox_override("panel", sb_a)
+	if orange_box != null:
+		var sb_b := StyleBoxFlat.new()
+		sb_b.bg_color = GameSettings.team_b_color
+		sb_b.set_corner_radius_all(8)
+		orange_box.add_theme_stylebox_override("panel", sb_b)
 
 
 func _setup_boost_bar_style() -> void:

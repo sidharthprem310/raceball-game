@@ -25,7 +25,7 @@ Downloadable builds are published on the [**GitHub Releases**](https://github.co
 
 ## Game Info
 
-- **Title:** RaceBall (`v1.0.0`)
+- **Title:** RaceBall (`v1.0.1` — Minor Fixes & Performance Update)
 - **Genre:** Arcade Car-Football / Sports Action
 - **Engine:** Godot Engine `4.7.2-stable` + **Jolt Physics 3D**
 - **Platforms:** Windows Desktop (`x86_64`) & Android (`ARM64`), Gamepad + Keyboard + Mobile Touch

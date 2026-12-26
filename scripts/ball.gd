@@ -114,8 +114,8 @@ func _setup_visual_belt() -> void:
 
 func _setup_particles() -> void:
 	_trail_particles = CPUParticles3D.new()
-	_trail_particles.amount = 32
-	_trail_particles.lifetime = 0.42
+	_trail_particles.amount = 20
+	_trail_particles.lifetime = 0.36
 	_trail_particles.emitting = false
 	var tm := SphereMesh.new()
 	tm.radius = 0.48
@@ -137,8 +137,8 @@ func _setup_particles() -> void:
 	_hit_sparks.top_level = true
 	_hit_sparks.one_shot = true
 	_hit_sparks.explosiveness = 0.95
-	_hit_sparks.amount = 22
-	_hit_sparks.lifetime = 0.36
+	_hit_sparks.amount = 14
+	_hit_sparks.lifetime = 0.32
 	var sm := BoxMesh.new()
 	sm.size = Vector3(0.16, 0.16, 0.42)
 	_hit_sparks.mesh = sm
@@ -196,8 +196,14 @@ func notify_hit(hit_speed: float, hit_pos: Vector3 = Vector3.INF) -> void:
 
 func reset_ball(pos: Vector3 = Vector3.INF) -> void:
 	var target: Vector3 = _spawn_position if pos == Vector3.INF else pos
+	var xf := Transform3D(Basis.IDENTITY, target)
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, xf)
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	global_transform = xf
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	global_transform = Transform3D(Basis.IDENTITY, target)
 	sleeping = false
 	last_hit_speed_kmh = 0.0
+	if _trail_particles != null:
+		_trail_particles.emitting = false

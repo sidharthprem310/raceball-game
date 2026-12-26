@@ -520,6 +520,14 @@ func _build_audio_page() -> Control:
 
 func _build_display_page() -> Control:
 	var vb := _make_page_vbox("Display Settings")
+	var res_labels: Array[String] = []
+	for rp: Dictionary in GameSettings.RESOLUTION_PRESETS:
+		res_labels.append(str(rp["label"]))
+	_add_option_row(vb, "Game Resolution", res_labels, int(GameSettings.display.get("resolution_idx", 3)), func(idx: int) -> void:
+		GameSettings.display["resolution_idx"] = idx
+		GameSettings.apply_display()
+		GameSettings.save_all()
+	)
 	_add_option_row(vb, "Display Mode", ["Windowed", "Borderless", "Fullscreen"], int(GameSettings.display["window_mode"]), func(idx: int) -> void:
 		GameSettings.display["window_mode"] = idx
 		GameSettings.apply_display()
@@ -553,9 +561,22 @@ func _build_controls_page() -> Control:
 		GameSettings.settings_changed.emit()
 		GameSettings.save_all()
 	)
-	_add_slider_row(vb, "Steering Sensitivity", 0.6, 1.6, 0.05, float(GameSettings.controls["steer_sensitivity"]), "%.2fx", func(v: float) -> void:
+	_add_slider_row(vb, "Steering Sensitivity", 0.5, 2.0, 0.05, float(GameSettings.controls.get("steer_sensitivity", 1.10)), "%.2fx", func(v: float) -> void:
 		GameSettings.controls["steer_sensitivity"] = v
 		GameSettings.car_config_changed.emit()
+		GameSettings.save_all()
+	)
+	_add_slider_row(vb, "Camera Sensitivity", 0.5, 2.0, 0.05, float(GameSettings.controls.get("camera_sensitivity", 1.0)), "%.2fx", func(v: float) -> void:
+		GameSettings.controls["camera_sensitivity"] = v
+		GameSettings.save_all()
+	)
+	_add_slider_row(vb, "Air Control Sensitivity", 0.5, 2.0, 0.05, float(GameSettings.controls.get("air_sensitivity", 1.05)), "%.2fx", func(v: float) -> void:
+		GameSettings.controls["air_sensitivity"] = v
+		GameSettings.car_config_changed.emit()
+		GameSettings.save_all()
+	)
+	_add_slider_row(vb, "Stick / Input Deadzone", 0.04, 0.35, 0.01, float(GameSettings.controls.get("deadzone", 0.14)), "%.2f", func(v: float) -> void:
+		GameSettings.controls["deadzone"] = v
 		GameSettings.save_all()
 	)
 	vb.add_child(HSeparator.new())
@@ -726,6 +747,16 @@ func _build_garage_page() -> Control:
 	var vb := _make_page_vbox("Car Configuration & Performance Upgrades")
 	var cfg: Dictionary = GameSettings.car_config
 
+	var side_names: Array[String] = []
+	for tc: Dictionary in GameSettings.TEAM_COLOR_PRESETS:
+		side_names.append(str(tc["name"]))
+	_add_option_row(vb, "Your Side Color (Home)", side_names, GameSettings.team_a_idx, func(idx: int) -> void:
+		GameSettings.set_team_colors(idx, GameSettings.team_b_idx)
+	)
+	_add_option_row(vb, "Opponent Side Color (Away)", side_names, GameSettings.team_b_idx, func(idx: int) -> void:
+		GameSettings.set_team_colors(GameSettings.team_a_idx, idx)
+	)
+	vb.add_child(HSeparator.new())
 	# Color presets row
 	var preset_lbl := Label.new()
 	preset_lbl.text = "Paint Presets (applies live):"

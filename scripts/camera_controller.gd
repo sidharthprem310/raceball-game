@@ -34,6 +34,7 @@ func _ready() -> void:
 
 func snap_to_target() -> void:
 	_initialized = false
+	_shake_amount = 0.0
 
 
 func set_target_car(target_car: ArcadeCar) -> void:
@@ -97,6 +98,7 @@ func _physics_process(delta: float) -> void:
 		desired_pos.y = clampf(desired_pos.y, 1.8, 14.8)
 		desired_look = car_pos + flat_fwd * 8.0 + vel_ahead + Vector3.UP * 1.2
 
+	var cam_sens: float = clampf(float(GameSettings.controls.get("camera_sensitivity", 1.0)), 0.5, 2.0)
 	if not _initialized:
 		global_position = desired_pos
 		var init_dir: Vector3 = (desired_look - global_position).normalized()
@@ -104,13 +106,13 @@ func _physics_process(delta: float) -> void:
 			_camera.global_transform = Transform3D(Basis.looking_at(init_dir, Vector3.UP), global_position)
 		_initialized = true
 	else:
-		global_position = global_position.lerp(desired_pos, clampf(position_smooth * delta, 0.0, 1.0))
+		global_position = global_position.lerp(desired_pos, clampf(position_smooth * cam_sens * delta, 0.0, 1.0))
 		var target_dir: Vector3 = (desired_look - _camera.global_position).normalized()
 		if target_dir.length_squared() > 0.001:
 			var target_basis: Basis = Basis.looking_at(target_dir, Vector3.UP)
 			var cur_q: Quaternion = _camera.global_transform.basis.get_rotation_quaternion()
 			var tgt_q: Quaternion = target_basis.get_rotation_quaternion()
-			var new_q: Quaternion = cur_q.slerp(tgt_q, clampf(rotation_smooth * delta, 0.0, 1.0))
+			var new_q: Quaternion = cur_q.slerp(tgt_q, clampf(rotation_smooth * cam_sens * delta, 0.0, 1.0))
 			var shake_offset := Vector3.ZERO
 			if _shake_amount > 0.005:
 				shake_offset = Vector3(

@@ -44,15 +44,16 @@ var _motivate_timer: float = 14.0
 
 func _ready() -> void:
 	time_remaining = match_duration_seconds
+	# Canonical initial start transforms so Restart always returns everyone to the exact opening positions
+	_car_spawn_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.95, 22.0))
+	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -22.0))
+	_ball_spawn_pos = Vector3(0.0, 1.65, 0.0)
 	if car != null:
-		_car_spawn_transform = car.global_transform
 		car.ball_ref = ball
 		car.jumped.connect(_on_car_jumped)
 		car.boost_changed.connect(_on_boost_changed_maybe_pad)
 
-	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -22.0))
 	if ball != null:
-		_ball_spawn_pos = ball.global_position
 		ball.ball_hit.connect(_on_ball_hit)
 
 	# Runtime helper nodes
@@ -110,7 +111,20 @@ func _ready() -> void:
 
 	GameSettings.match_goals_blue = 0
 	GameSettings.settings_changed.connect(_apply_scene_graphics)
+	GameSettings.team_colors_changed.connect(_on_team_colors_changed)
 	_apply_scene_graphics()
+
+
+func _on_team_colors_changed() -> void:
+	if _network != null and _network.is_hosting and _network.authenticated_peer_id != 0:
+		_rpc_sync_team_colors.rpc_id(_network.authenticated_peer_id, GameSettings.team_a_idx, GameSettings.team_b_idx)
+
+
+@rpc("authority", "reliable")
+func _rpc_sync_team_colors(a_idx: int, b_idx: int) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	GameSettings.set_team_colors(a_idx, b_idx)
 
 
 func _setup_opponent_car() -> void:
@@ -166,6 +180,8 @@ func _apply_scene_graphics() -> void:
 		world_env.environment.glow_enabled = bool(GameSettings.graphics.get("glow", true))
 	if dir_light != null:
 		dir_light.shadow_enabled = bool(GameSettings.graphics.get("shadows", true))
+		var q: int = int(GameSettings.graphics.get("quality", 1))
+		dir_light.directional_shadow_max_distance = 85.0 if q <= 1 else 135.0
 
 
 func _apply_mode_to_cars() -> void:
@@ -298,6 +314,7 @@ func _rpc_auth_response(proto: String, client_proof: String, is_bot_flag: bool) 
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if _network.verify_auth_response(sender_id, proto, client_proof, is_bot_flag):
 		_rpc_auth_accepted.rpc_id(sender_id, _network.room_name)
+		_rpc_sync_team_colors.rpc_id(sender_id, GameSettings.team_a_idx, GameSettings.team_b_idx)
 		if hud != null:
 			hud.show_banner("Verified Player Joined! (Bots Banned)", Color(0.38, 1.0, 0.56), 2.6)
 	else:
@@ -473,7 +490,7 @@ func _on_goal_team_a_entered(body: Node3D) -> void:
 	if _network != null and _network.is_client:
 		return
 	score_orange += 1
-	_trigger_goal("ORANGE SCORES!", Color(1.0, 0.52, 0.16), goal_area_a.global_position)
+	_trigger_goal("%s SCORES!" % GameSettings.team_b_name, GameSettings.team_b_color, goal_area_a.global_position)
 
 
 func _on_goal_team_b_entered(body: Node3D) -> void:
@@ -487,7 +504,7 @@ func _on_goal_team_b_entered(body: Node3D) -> void:
 	GameSettings.add_xp(100, 1)
 	if _tutorial_overlay != null:
 		_tutorial_overlay.mark_step("goal")
-	_trigger_goal("BLUE SCORES!", Color(0.28, 0.64, 1.0), goal_area_b.global_position)
+	_trigger_goal("%s SCORES!" % GameSettings.team_a_name, GameSettings.team_a_color, goal_area_b.global_position)
 
 
 func _trigger_goal(label_text: String, team_color: Color, burst_pos: Vector3) -> void:
@@ -504,7 +521,7 @@ func _trigger_goal(label_text: String, team_color: Color, burst_pos: Vector3) ->
 	if _sound != null:
 		_sound.play_goal()
 	if _crowd != null:
-		var scoring_team: String = "blue" if label_text.begins_with("BLUE") else "orange"
+		var scoring_team: String = "blue" if burst_pos.z < 0.0 else "orange"
 		_crowd.celebrate_goal(scoring_team)
 		_motivate_timer = 9.0
 	if camera_pivot != null:
@@ -530,15 +547,15 @@ func _finish_match() -> void:
 	var color := Color(0.9, 0.94, 1.0)
 	GameSettings.record_stat("matches_played", 1.0)
 	if score_blue > score_orange:
-		winner_text = "BLUE WINS!"
-		color = Color(0.28, 0.64, 1.0)
+		winner_text = "%s WINS!" % GameSettings.team_a_name
+		color = GameSettings.team_a_color
 		GameSettings.record_stat("wins_total", 1.0)
 		if GameSettings.game_mode == "vs_ai" and GameSettings.ai_difficulty == 2:
 			GameSettings.record_stat("pro_wins", 1.0)
 		GameSettings.add_xp(150, 2)
 	elif score_orange > score_blue:
-		winner_text = "ORANGE WINS!"
-		color = Color(1.0, 0.52, 0.16)
+		winner_text = "%s WINS!" % GameSettings.team_b_name
+		color = GameSettings.team_b_color
 	if hud != null:
 		hud.show_banner(winner_text + "  (Press R or Menu → New Game)", color, 999.0)
 
@@ -562,14 +579,21 @@ func reset_kickoff() -> void:
 
 
 func restart_match() -> void:
+	# Full restart: reset score, timer, flags, crowd, FX, and return every body to exact opening spawn position
 	score_blue = 0
 	score_orange = 0
 	GameSettings.match_goals_blue = 0
 	_supersonic_recorded = false
+	_last_boost_val = 100.0
+	_motivate_timer = 14.0
 	time_remaining = match_duration_seconds
 	is_overtime = false
 	is_goal_pause = false
 	is_match_over = false
+	if goal_burst != null:
+		goal_burst.emitting = false
+	if _crowd != null:
+		_crowd.reset_crowd()
 	_apply_mode_to_cars()
 	if hud != null:
 		hud.update_score(score_blue, score_orange)

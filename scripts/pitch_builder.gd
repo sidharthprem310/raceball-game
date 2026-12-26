@@ -54,6 +54,41 @@ func _ready() -> void:
 	pm.bounce = 0.25
 	physics_material_override = pm
 	_build_pitch()
+	if not Engine.is_editor_hint() and has_node("/root/GameSettings"):
+		var gs := get_node("/root/GameSettings")
+		if gs.has_signal("team_colors_changed"):
+			gs.connect("team_colors_changed", _apply_live_team_colors)
+
+
+func _get_team_a_color() -> Color:
+	if not Engine.is_editor_hint() and has_node("/root/GameSettings"):
+		return get_node("/root/GameSettings").get("team_a_color") as Color
+	return TEAM_A_COLOR
+
+
+func _get_team_b_color() -> Color:
+	if not Engine.is_editor_hint() and has_node("/root/GameSettings"):
+		return get_node("/root/GameSettings").get("team_b_color") as Color
+	return TEAM_B_COLOR
+
+
+func _apply_live_team_colors() -> void:
+	var ca: Color = _get_team_a_color()
+	var cb: Color = _get_team_b_color()
+	if _mat_wall_trim_a != null:
+		_mat_wall_trim_a.albedo_color = ca
+		_mat_wall_trim_a.emission = ca
+	if _mat_wall_trim_b != null:
+		_mat_wall_trim_b.albedo_color = cb
+		_mat_wall_trim_b.emission = cb
+	if _mat_goal_frame_a != null:
+		_mat_goal_frame_a.emission = ca
+	if _mat_goal_frame_b != null:
+		_mat_goal_frame_b.emission = cb
+	if _mat_goal_floor_a != null:
+		_mat_goal_floor_a.emission = ca
+	if _mat_goal_floor_b != null:
+		_mat_goal_floor_b.emission = cb
 
 
 func _init_materials() -> void:
@@ -76,12 +111,14 @@ func _init_materials() -> void:
 	_mat_floodlight = _make_emissive_mat(Color(0.96, 0.98, 1.0), Color(0.90, 0.95, 1.0), 3.4)
 	_mat_banner_cyan = _make_emissive_mat(Color(0.18, 0.82, 1.0), Color(0.15, 0.78, 1.0), 1.8)
 
-	_mat_wall_trim_a = _make_emissive_mat(TEAM_A_COLOR, TEAM_A_COLOR, 1.65)
-	_mat_wall_trim_b = _make_emissive_mat(TEAM_B_COLOR, TEAM_B_COLOR, 1.65)
-	_mat_goal_frame_a = _make_emissive_mat(Color(0.16, 0.28, 0.48), TEAM_A_COLOR, 1.35)
-	_mat_goal_frame_b = _make_emissive_mat(Color(0.48, 0.24, 0.11), TEAM_B_COLOR, 1.35)
-	_mat_goal_floor_a = _make_emissive_mat(Color(0.08, 0.20, 0.38), TEAM_A_COLOR, 0.45)
-	_mat_goal_floor_b = _make_emissive_mat(Color(0.36, 0.16, 0.06), TEAM_B_COLOR, 0.45)
+	var ca: Color = _get_team_a_color()
+	var cb: Color = _get_team_b_color()
+	_mat_wall_trim_a = _make_emissive_mat(ca, ca, 1.55)
+	_mat_wall_trim_b = _make_emissive_mat(cb, cb, 1.55)
+	_mat_goal_frame_a = _make_emissive_mat(ca.darkened(0.45), ca, 1.3)
+	_mat_goal_frame_b = _make_emissive_mat(cb.darkened(0.45), cb, 1.3)
+	_mat_goal_floor_a = _make_emissive_mat(ca.darkened(0.65), ca, 0.42)
+	_mat_goal_floor_b = _make_emissive_mat(cb.darkened(0.65), cb, 0.42)
 
 	_mat_net = StandardMaterial3D.new()
 	_mat_net.albedo_color = Color(0.86, 0.94, 1.0, 0.22)

@@ -24,7 +24,7 @@ signal jumped(is_dodge: bool)
 @export var reverse_force: float = 3700.0
 @export var max_drive_speed: float = 29.0
 @export var max_boost_speed: float = 43.0
-@export var steer_torque: float = 1220.0
+@export var steer_torque: float = 1340.0
 @export var lateral_grip: float = 13.0
 @export var handbrake_grip: float = 2.4
 @export var extra_gravity: float = 16.5
@@ -143,6 +143,8 @@ func _ready() -> void:
 	if use_player_config:
 		GameSettings.car_config_changed.connect(apply_car_config)
 		GameSettings.settings_changed.connect(apply_car_config)
+	else:
+		GameSettings.team_colors_changed.connect(apply_car_config)
 
 	emit_signal("boost_changed", boost_meter)
 	emit_signal("camera_mode_changed", ball_cam_active)
@@ -282,13 +284,14 @@ func apply_car_config() -> void:
 		eff_lateral_grip = lateral_grip * clampf(float(cfg.get("grip_tuning", 1.0)), 0.6, 1.4) * (1.0 + upg_hnd * 0.08)
 		eff_jump_force = jump_force * clampf(float(cfg.get("jump_tuning", 1.0)), 0.85, 1.3)
 		eff_hit_multiplier = hit_multiplier * (1.0 + upg_bmp * 0.10)
-		eff_air_mult = 1.0 + upg_air * 0.11
+		eff_air_mult = (1.0 + upg_air * 0.11) * clampf(float(GameSettings.controls.get("air_sensitivity", 1.05)), 0.5, 2.0)
 	else:
-		# Orange opponent car styling & balanced baseline stats
-		_body_mat.albedo_color = Color(0.98, 0.44, 0.10)
-		_accent_mat.albedo_color = Color(0.24, 0.11, 0.04)
-		_rim_mat.albedo_color = Color(1.0, 0.82, 0.45)
-		_apply_underglow(true, Color(1.0, 0.45, 0.08))
+		# Opponent car styled with selected Team B side color & balanced baseline stats
+		var tb_col: Color = GameSettings.team_b_color
+		_body_mat.albedo_color = tb_col
+		_accent_mat.albedo_color = tb_col.darkened(0.62)
+		_rim_mat.albedo_color = tb_col.lightened(0.45)
+		_apply_underglow(true, tb_col)
 		_apply_spoiler(2)
 		eff_wheel_scale = 1.0
 		eff_engine_force = engine_force
@@ -378,11 +381,13 @@ func _physics_process(delta: float) -> void:
 	if input_enabled:
 		match control_mode:
 			"p1":
+				var dz: float = clampf(float(GameSettings.controls.get("deadzone", 0.14)), 0.04, 0.35)
 				throttle = Input.get_action_strength("throttle")
 				reverse = Input.get_action_strength("reverse")
-				steer = Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
+				var raw_steer: float = Input.get_action_strength("steer_right") - Input.get_action_strength("steer_left")
+				steer = 0.0 if absf(raw_steer) < dz else signf(raw_steer) * clampf((absf(raw_steer) - dz) / (1.0 - dz), 0.0, 1.0)
 				var stick_pitch: float = Input.get_action_strength("air_pitch_up") - Input.get_action_strength("air_pitch_down")
-				pitch_input = stick_pitch if absf(stick_pitch) > 0.12 else (reverse - throttle)
+				pitch_input = stick_pitch if absf(stick_pitch) > dz else (reverse - throttle)
 				handbrake = Input.is_action_pressed("handbrake")
 				wants_boost = Input.is_action_pressed("boost")
 				jump_pressed = Input.is_action_just_pressed("jump")
@@ -603,9 +608,13 @@ func add_boost(amount: float) -> bool:
 
 func reset_car(pos_transform: Transform3D = Transform3D()) -> void:
 	var target: Transform3D = _spawn_transform if pos_transform == Transform3D() else pos_transform
+	# Reset transform AND velocities directly in PhysicsServer3D so Jolt drops all residual momentum
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, target)
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+	global_transform = target
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	global_transform = target
 	sleeping = false
 	_coyote_timer = 0.0
 	_can_double_jump = false
@@ -616,4 +625,8 @@ func reset_car(pos_transform: Transform3D = Transform3D()) -> void:
 	is_boosting = false
 	is_supersonic = false
 	boost_meter = max_boost
+	if boost_particles != null:
+		boost_particles.emitting = false
+	if _supersonic_ring != null:
+		_supersonic_ring.visible = false
 	boost_changed.emit(boost_meter)
