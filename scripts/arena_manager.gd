@@ -103,6 +103,10 @@ func _ready() -> void:
 	if hud != null:
 		hud.bind_game(self, car)
 		hud.pause_requested.connect(func() -> void: _pause_menu.open_menu("main"))
+		if camera_pivot != null:
+			camera_pivot.view_mode_changed.connect(hud.update_view_mode)
+			hud.view_toggle_requested.connect(camera_pivot.toggle_fpp_tpp)
+			hud.update_view_mode(camera_pivot.is_fpp)
 		hud.update_score(score_blue, score_orange)
 		hud.update_clock(time_remaining, is_overtime)
 		hud.update_mode_badge(GameSettings.game_mode)

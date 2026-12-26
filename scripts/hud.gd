@@ -4,14 +4,18 @@ extends CanvasLayer
 ## Mode Badge, XP/Upgrade Points, FPS counter, Goal Banner, and Pause button.
 
 signal pause_requested
+signal view_toggle_requested
 
 var _arena: Node
 var _car: ArcadeCar
+var _is_fpp: bool = false
+var _ball_cam_active: bool = true
 var _banner_timer: float = 0.0
 var _boost_fill_style: StyleBoxFlat
 var _speed_label: Label
 var _fps_label: Label
 var _mode_label: Label
+var _view_button: Button
 var _pause_button: Button
 var _restart_button: Button
 var _ach_toast: Label
@@ -116,6 +120,18 @@ func _setup_extra_hud_widgets() -> void:
 	_speed_label.modulate = Color(0.75, 0.92, 1.0)
 	_speed_label.text = "0 KM/H"
 	add_child(_speed_label)
+
+	# FPP/TPP view toggle pill right under mode badge
+	_view_button = Button.new()
+	_view_button.text = "TPP View [V]"
+	_view_button.focus_mode = Control.FOCUS_NONE
+	_view_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_view_button.offset_left = -152.0
+	_view_button.offset_right = -16.0
+	_view_button.offset_top = 86.0
+	_view_button.offset_bottom = 114.0
+	_view_button.pressed.connect(func() -> void: view_toggle_requested.emit())
+	add_child(_view_button)
 
 	# Mode badge under top-right cam badge
 	_mode_label = Label.new()
@@ -236,9 +252,25 @@ func update_boost(value: float) -> void:
 
 
 func update_camera_mode(ball_cam_active: bool) -> void:
+	_ball_cam_active = ball_cam_active
+	_refresh_cam_labels()
+
+
+func update_view_mode(is_fpp: bool) -> void:
+	_is_fpp = is_fpp
+	_refresh_cam_labels()
+
+
+func _refresh_cam_labels() -> void:
 	if cam_badge_label != null:
-		cam_badge_label.text = "BALL CAM [F/Y]" if ball_cam_active else "CAR CAM [F/Y]"
-		cam_badge_label.modulate = Color(0.45, 0.9, 1.0) if ball_cam_active else Color(0.92, 0.94, 1.0)
+		if _is_fpp:
+			cam_badge_label.text = "FPP HOOD [V]"
+			cam_badge_label.modulate = Color(1.0, 0.86, 0.28)
+		else:
+			cam_badge_label.text = "BALL CAM [F/Y]" if _ball_cam_active else "CAR CAM [F/Y]"
+			cam_badge_label.modulate = Color(0.45, 0.9, 1.0) if _ball_cam_active else Color(0.92, 0.94, 1.0)
+	if _view_button != null:
+		_view_button.text = "FPP -> TPP [V]" if _is_fpp else "TPP -> FPP [V]"
 
 
 func show_banner(text: String, color: Color, duration: float) -> void:

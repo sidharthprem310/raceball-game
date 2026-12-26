@@ -213,6 +213,48 @@ func _ensure_extra_actions() -> void:
 			k.keycode = int(p2_defs[act_name]) as Key
 			InputMap.action_add_event(act_name, k)
 
+	# FPP / TPP camera perspective toggle (V key or Gamepad R3 / Right Stick Press)
+	if not InputMap.has_action("camera_view_toggle"):
+		InputMap.add_action("camera_view_toggle", 0.2)
+		var vk := InputEventKey.new()
+		vk.keycode = KEY_V
+		InputMap.action_add_event("camera_view_toggle", vk)
+		var r3 := InputEventJoypadButton.new()
+		r3.button_index = JOY_BUTTON_RIGHT_STICK
+		InputMap.action_add_event("camera_view_toggle", r3)
+
+	# Manual camera recenter (N key)
+	if not InputMap.has_action("camera_recenter"):
+		InputMap.add_action("camera_recenter", 0.2)
+		var nk := InputEventKey.new()
+		nk.keycode = KEY_N
+		InputMap.action_add_event("camera_recenter", nk)
+
+	# Manual camera look (Keyboard I/J/K/L + Gamepad Right Stick Axis 2/3)
+	var cam_keys: Dictionary = {
+		"cam_look_left": KEY_J,
+		"cam_look_right": KEY_L,
+		"cam_look_up": KEY_I,
+		"cam_look_down": KEY_K,
+	}
+	var cam_axes: Dictionary = {
+		"cam_look_left": [JOY_AXIS_RIGHT_X, -1.0],
+		"cam_look_right": [JOY_AXIS_RIGHT_X, 1.0],
+		"cam_look_up": [JOY_AXIS_RIGHT_Y, -1.0],
+		"cam_look_down": [JOY_AXIS_RIGHT_Y, 1.0],
+	}
+	for act_name: String in cam_keys.keys():
+		if not InputMap.has_action(act_name):
+			InputMap.add_action(act_name, 0.15)
+			var ck := InputEventKey.new()
+			ck.keycode = int(cam_keys[act_name]) as Key
+			InputMap.action_add_event(act_name, ck)
+			var ax_info: Array = cam_axes[act_name]
+			var jm := InputEventJoypadMotion.new()
+			jm.axis = int(ax_info[0]) as JoyAxis
+			jm.axis_value = float(ax_info[1])
+			InputMap.action_add_event(act_name, jm)
+
 
 func set_game_mode(new_mode: String, difficulty: int = -1, enable_tutorial: bool = false) -> void:
 	game_mode = new_mode

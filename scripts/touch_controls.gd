@@ -24,6 +24,16 @@ func _ready() -> void:
 	_wire_action_button(boost_button, "boost")
 	_wire_action_button(handbrake_button, "handbrake")
 	_wire_action_button(cam_button, "ball_cam_toggle")
+	# Add compact FPP/TPP VIEW toggle button next to action buttons on mobile
+	var action_pad := get_node_or_null("ActionPad") as Control
+	if action_pad != null and action_pad.get_node_or_null("ViewButton") == null:
+		var vbtn := Button.new()
+		vbtn.name = "ViewButton"
+		vbtn.text = "FPP/TPP"
+		vbtn.position = Vector2(12.0, -52.0)
+		vbtn.size = Vector2(96.0, 44.0)
+		action_pad.add_child(vbtn)
+		_wire_action_button(vbtn, "camera_view_toggle")
 	_refresh_visibility()
 
 

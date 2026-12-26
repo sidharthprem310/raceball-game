@@ -1504,6 +1504,9 @@ Controls (PC & Gamepad):
 • Boost: Shift / E / B (Circle) / RB (R1)
 • Powerslide / Air Roll: Ctrl / Q / X (Square) / LB (L1)
 • Ball Cam Toggle: F / C / Y (Triangle)
+• FPP / TPP View Toggle: V / R3 (Right Stick Press) / HUD Button
+• Manual Camera Look: RMB Drag (Mouse) / Right Stick / I,J,K,L / Touch Swipe
+• Recenter Camera: N / Middle Mouse
 • Kickoff Reset: R / Back (Select)
 • Pause Menu: Esc / Start
 

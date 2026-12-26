@@ -403,7 +403,7 @@ func _build_main_page() -> Control:
 	var tips := Label.new()
 	tips.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tips.modulate = Color(0.75, 0.84, 0.96)
-	tips.text = "Quick Tips:\n• P1: WASD / Triggers + Stick • Space/A: Jump & Double-Jump Flip • Shift/B/RB: Boost • Ctrl/Q/LB: Drift / Air Roll • F/Y: Ball Cam • R: Reset • Esc/Start: Pause\n• Local 2P (Orange): Arrow Keys • Enter: Jump • Slash (/): Boost • Period (.): Drift"
+	tips.text = "Quick Tips:\n• P1: WASD / Triggers + Stick • Space/A: Jump & Flip • Shift/B/RB: Boost • Ctrl/Q/LB: Drift / Air Roll\n• Camera: F/Y: Ball Cam • V/R3: FPP/TPP View • I/J/K/L / Right Stick / RMB Drag / Touch Drag: Look • N/MMB: Recenter\n• Local 2P (Orange): Arrow Keys • Enter: Jump • Slash (/): Boost • Period (.): Drift"
 	vb.add_child(tips)
 
 	if not OS.has_feature("web"):
