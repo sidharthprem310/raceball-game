@@ -43,13 +43,19 @@ jobs:
           mv templates_tmp/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}/"
           rm -rf godot.zip templates.tpz templates_tmp
 
-      - name: Disable editor-bridge autoload for clean export
+      - name: Disable editor-bridge autoload & plugin for clean export
         run: |
           python3 -c '
           p = "project.godot"
-          txt = open(p, "r", encoding="utf-8").read()
-          txt = "\n".join(line for line in txt.splitlines() if not line.startswith("GodotAntigravityRuntime="))
-          open(p, "w", encoding="utf-8").write(txt + "\n")
+          lines = open(p, "r", encoding="utf-8").read().splitlines()
+          out = []
+          for line in lines:
+              if line.startswith("GodotAntigravityRuntime="):
+                  continue
+              if "godot_antigravity_mcp/plugin.cfg" in line:
+                  continue
+              out.append(line)
+          open(p, "w", encoding="utf-8").write("\n".join(out) + "\n")
           '
 
       - name: Export Windows Desktop build (.exe & .zip)
