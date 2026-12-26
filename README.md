@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/raceball_logo.png" alt="RaceBall Logo" width="160" />
+</p>
+
 # RaceBall
 
 > **Controller-friendly arcade car-football arena built for PC & Android** — created by **Sidharth Prem**.

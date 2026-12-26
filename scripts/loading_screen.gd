@@ -48,19 +48,31 @@ func _build_ui() -> void:
 	vbox.add_theme_constant_override("separation", 18)
 	add_child(vbox)
 
+	var hdr_row := HBoxContainer.new()
+	hdr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hdr_row.add_theme_constant_override("separation", 16)
+	var logo_tex := load("res://assets/raceball_logo.png") as Texture2D
+	if logo_tex != null:
+		var logo_rect := TextureRect.new()
+		logo_rect.texture = logo_tex
+		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo_rect.custom_minimum_size = Vector2(76, 76)
+		hdr_row.add_child(logo_rect)
+	var title_v := VBoxContainer.new()
+	title_v.alignment = BoxContainer.ALIGNMENT_CENTER
 	var title := Label.new()
 	title.text = "RACEBALL"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 54)
+	title.add_theme_font_size_override("font_size", 50)
 	title.modulate = Color(0.32, 0.76, 1.0)
-	vbox.add_child(title)
-
+	title_v.add_child(title)
 	var subtitle := Label.new()
 	subtitle.text = "ARCADE CAR-FOOTBALL ARENA"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 16)
+	subtitle.add_theme_font_size_override("font_size", 14)
 	subtitle.modulate = Color(1.0, 0.62, 0.20)
-	vbox.add_child(subtitle)
+	title_v.add_child(subtitle)
+	hdr_row.add_child(title_v)
+	vbox.add_child(hdr_row)
 
 	# Dynamic animated game clip showcase frame
 	var frame := PanelContainer.new()

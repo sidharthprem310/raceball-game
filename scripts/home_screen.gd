@@ -304,17 +304,29 @@ func _build_ui() -> void:
 	rail.add_theme_constant_override("separation", 8)
 	rail_m.add_child(rail)
 
+	var brand_row := HBoxContainer.new()
+	brand_row.add_theme_constant_override("separation", 10)
+	var logo_tex := load("res://assets/raceball_logo.png") as Texture2D
+	if logo_tex != null:
+		var logo_rect := TextureRect.new()
+		logo_rect.texture = logo_tex
+		logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		logo_rect.custom_minimum_size = Vector2(52, 52)
+		brand_row.add_child(logo_rect)
+	var brand_col := VBoxContainer.new()
 	var brand := Label.new()
 	brand.text = "RACEBALL"
-	brand.add_theme_font_size_override("font_size", 36)
+	brand.add_theme_font_size_override("font_size", 28)
 	brand.modulate = Color(0.32, 0.78, 1.0)
-	rail.add_child(brand)
-
+	brand_col.add_child(brand)
 	var tag := Label.new()
-	tag.text = "CAR-FOOTBALL ARENA  v1.0.1"
-	tag.add_theme_font_size_override("font_size", 11)
+	tag.text = "CAR-FOOTBALL  v1.0.1"
+	tag.add_theme_font_size_override("font_size", 10)
 	tag.modulate = Color(1.0, 0.64, 0.22)
-	rail.add_child(tag)
+	brand_col.add_child(tag)
+	brand_row.add_child(brand_col)
+	rail.add_child(brand_row)
 
 	_progress_summary = Label.new()
 	_progress_summary.add_theme_font_size_override("font_size", 12)
