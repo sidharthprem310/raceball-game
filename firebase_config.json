@@ -1,7 +1,7 @@
 {
-  "configured": false,
-  "project_id": "",
-  "api_key": "",
-  "auth_domain": "",
-  "app_id": ""
+  "configured": true,
+  "project_id": "raceball-game",
+  "api_key": "AIzaSyCKngIT-2_3b_ShO2kKZkU2zhbILWDXnC0",
+  "auth_domain": "raceball-game.firebaseapp.com",
+  "app_id": "1:1024847035158:web:db4cb07efda9d67d766e37"
 }

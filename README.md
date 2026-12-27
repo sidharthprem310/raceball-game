@@ -29,7 +29,7 @@ Downloadable builds are published on the [**GitHub Releases**](https://github.co
 
 ## Game Info
 
-- **Title:** RaceBall (`v1.2.0` — Firebase Auth & Firestore, Developer Admin Panel, Ban Appeals & Fixed Display/Resolution)
+- **Title:** RaceBall (`v1.2.1` — Live Firebase Auth & Firestore, Admin Panel, Ban Appeals & Fixed Display/Resolution)
 - **Genre:** Arcade Car-Football / Sports Action
 - **Engine:** Godot Engine `4.7.2-stable` + **Jolt Physics 3D**
 - **Platforms:** Windows Desktop (`x86_64`) & Android (`ARM64`), Gamepad + Keyboard + Mobile Touch
