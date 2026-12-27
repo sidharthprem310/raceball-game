@@ -581,14 +581,17 @@ func _build_ui() -> void:
 	cs_m.add_child(_corner_stats_label)
 	layer.add_child(corner_stats)
 
-	# Floating update alert pill (shown automatically only when a newer GitHub release exists)
+	# Floating update alert pill — auto-sizes leftwards (never clips) and shifts panel below so it never overlaps [Esc] Close
 	_update_banner_btn = _make_btn("Update Available!", true)
 	_update_banner_btn.visible = false
+	_update_banner_btn.clip_text = false
 	_update_banner_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_update_banner_btn.offset_left = -280.0
-	_update_banner_btn.offset_right = -24.0
-	_update_banner_btn.offset_top = 24.0
-	_update_banner_btn.offset_bottom = 66.0
+	_update_banner_btn.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_update_banner_btn.offset_left = -28.0
+	_update_banner_btn.offset_right = -28.0
+	_update_banner_btn.offset_top = 16.0
+	_update_banner_btn.offset_bottom = 50.0
+	_update_banner_btn.custom_minimum_size = Vector2(0, 34)
 	_update_banner_btn.pressed.connect(func() -> void:
 		if not _update_url.is_empty():
 			OS.shell_open(_update_url)
@@ -2271,7 +2274,10 @@ func _on_update_available(latest_tag: String, download_url: String) -> void:
 	_update_url = download_url
 	if _update_banner_btn != null:
 		_update_banner_btn.text = "Update %s Available — Download" % latest_tag
+		_update_banner_btn.reset_size()
 		_update_banner_btn.visible = true
+	if _content_panel != null:
+		_content_panel.offset_top = 38.0
 	if _update_status_lbl != null:
 		_update_status_lbl.text = "New update %s is available!" % latest_tag
 	_show_toast("Update %s is available on GitHub Releases!" % latest_tag)
