@@ -119,22 +119,46 @@ jobs:
         run: |
           cd build
           sha256sum RaceBall-Windows.exe RaceBall-Windows.zip RaceBall-Android.apk > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -lh RaceBall-Windows.exe RaceBall-Windows.zip RaceBall-Android.apk SHA256SUMS.txt
+          ls -lh RaceBall-Windows.exe RaceBall-Windows.zip RaceBall-Android.apk
+
+      - name: Archive SHA256SUMS.txt privately as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS-${{ inputs.tag_name || github.ref_name }}
+          path: build/SHA256SUMS.txt
+          retention-days: 90
 
       - name: Publish GitHub Release with Windows, Android & ZIP files
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
           name: RaceBall ${{ inputs.tag_name || github.ref_name }}
+          generate_release_notes: true
           body: |
-            ## RaceBall — Downloadable Builds
+            ## RaceBall ${{ inputs.tag_name || github.ref_name }} — Downloadable Builds
             Created by **Sidharth Prem**
             - **Windows (64-bit):** `RaceBall-Windows.exe`
             - **Windows (ZIP):** `RaceBall-Windows.zip`
-            - **Android (ARM64):** `RaceBall-Android.apk`
+            - **Android (ARM64):** `RaceBall-Android.apk` *(permanently signed for in-place updates)*
           files: |
             build/RaceBall-Windows.exe
             build/RaceBall-Windows.zip
             build/RaceBall-Android.apk
-            build/SHA256SUMS.txt
+
+      - name: Prune binary assets from older releases (keep only latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_TAG: ${{ inputs.tag_name || github.ref_name }}
+        run: |
+          OLD_TAGS=$(gh release list --limit 50 --json tagName -q '.[].tagName' | grep -vx "$NEW_TAG" || true)
+          for TAG in $OLD_TAGS; do
+            ASSETS=$(gh release view "$TAG" --json assets -q '.assets[].name' || true)
+            for ASSET in $ASSETS; do
+              case "$ASSET" in
+                *.exe|*.apk|*.zip|SHA256SUMS.txt)
+                  echo "Removing old asset $ASSET from $TAG"
+                  gh release delete-asset "$TAG" "$ASSET" --yes || true
+                  ;;
+              esac
+            done
+          done
