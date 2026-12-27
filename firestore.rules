@@ -15,17 +15,17 @@ rules_version = '2';
 //   - displayName: string (1-24 chars)
 //   - email: string (<= 254 chars, immutable on owner update; private PII)
 //   - friendCode: string (1-20 chars)
-//   - xp: int (0..10000000; max +5000 per owner update)
-//   - level: int (1..500)
-//   - upgradePoints: int (0..5000; max +50 per owner update)
+//   - xp: number (0..10000000; max +5000 per owner update)
+//   - level: number (1..500)
+//   - upgradePoints: number (0..5000; max +50 per owner update)
 //   - stats: map (size <= 20; known numeric stat keys validated non-negative & bounded)
 //   - unlockedAchievements: map (size <= 40; known achievement IDs validated as bool)
 //   - carConfig: map (size <= 30; known cosmetic/tuning/upgrade keys validated with bounds)
 //   - banned: bool (false on owner create; admin-only to change)
 //   - banReason: string (<= 300 chars; "" on owner create; admin-only to change)
-//   - bannedAt: int >= 0 or string <= 64 ("" or 0 on owner create; admin-only to change)
+//   - bannedAt: number (0..9999999999999) or string <= 64 ("" or 0 on owner create; admin-only to change)
 //   - bannedBy: string (<= 128 chars; "" on owner create; admin-only to change)
-//   - updatedAt: int >= 0 or string <= 64
+//   - updatedAt: number (0..9999999999999) or string <= 64
 //
 // Collection: public_profiles
 // Document ID: {uid} (Firebase Auth UID)
@@ -33,9 +33,9 @@ rules_version = '2';
 //   - uid: string (1-128 chars, immutable, must match {uid})
 //   - friendCode: string (1-20 chars)
 //   - displayName: string (1-24 chars)
-//   - level: int (1..500)
-//   - xp: int (0..10000000; max +5000 per owner update)
-//   - updatedAt: int >= 0 or string <= 64
+//   - level: number (1..500)
+//   - xp: number (0..10000000; max +5000 per owner update)
+//   - updatedAt: number (0..9999999999999) or string <= 64
 //
 // Collection: rooms
 // Document ID: {roomId}
@@ -46,12 +46,12 @@ rules_version = '2';
 //   - hostName: string (0-24 chars)
 //   - region: string ('Asia' | 'Europe' | 'North America' | 'South America' | 'Oceania' | 'Middle East & Africa')
 //   - ip: string (0-64 chars)
-//   - port: int (1024..65535)
+//   - port: number (1024..65535)
 //   - isPrivate: bool
-//   - teamSize: int (1..7)
-//   - players: int (0..maxPlayers)
-//   - maxPlayers: int (2..14, must equal teamSize * 2)
-//   - updatedAt: int >= 0 or string <= 64
+//   - teamSize: number (1..7)
+//   - players: number (0..maxPlayers)
+//   - maxPlayers: number (2..14, must equal teamSize * 2)
+//   - updatedAt: number (0..9999999999999) or string <= 64
 //
 // Collection: ban_appeals
 // Document ID: {appealId} (auto-generated)
@@ -63,8 +63,8 @@ rules_version = '2';
 //   - message: string (5-600 chars, immutable on update)
 //   - status: string ('pending' | 'approved' | 'rejected'; 'pending' on create)
 //   - adminNote: string (<= 400 chars; "" on create; admin-only to change)
-//   - createdAt: int >= 0 or string <= 64 (immutable on update)
-//   - reviewedAt: int >= 0 or string <= 64 (0 or "" on create; admin-only to change)
+//   - createdAt: number (0..9999999999999) or string <= 64 (immutable on update)
+//   - reviewedAt: number (0..9999999999999) or string <= 64 (0 or "" on create; admin-only to change)
 //   - reviewedBy: string (<= 128 chars; "" on create; admin-only to change)
 //
 // Query Constraint Notes:
@@ -120,10 +120,17 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    // Accepts Unix epoch ints or short ISO/datetime strings (matches Godot REST client).
+    // Accepts Unix epoch numbers (int or whole float, bounded to avoid Infinity/overflow)
+    // or short ISO/datetime strings (matches Godot REST client).
     function isValidStamp(val) {
-      return (val is int && val >= 0) ||
+      return (val is number && val >= 0 && val <= 9999999999999) ||
              (val is string && val.size() <= 64);
+    }
+
+    // Checks an unset timestamp sentinel ("" or 0/0.0) without ternary or cross-type equality.
+    function isEmptyStamp(val) {
+      return (val is string && val == '') ||
+             (val is number && val == 0);
     }
 
     function isOptionalNonNegNum(m, key, maxVal) {
@@ -221,9 +228,9 @@ service cloud.firestore {
              isValidString(data.displayName, 1, 24) &&
              data.email is string && data.email.size() <= 254 &&
              isValidString(data.friendCode, 1, 20) &&
-             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
-             data.level is int && data.level >= 1 && data.level <= 500 &&
-             data.upgradePoints is int && data.upgradePoints >= 0 && data.upgradePoints <= 5000 &&
+             data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
+             data.level is number && data.level >= 1 && data.level <= 500 &&
+             data.upgradePoints is number && data.upgradePoints >= 0 && data.upgradePoints <= 5000 &&
              isValidStats(data.stats) &&
              isValidAchievements(data.unlockedAchievements) &&
              isValidCarConfig(data.carConfig) &&
@@ -241,8 +248,8 @@ service cloud.firestore {
              isValidString(data.uid, 1, 128) && data.uid == uid &&
              isValidString(data.friendCode, 1, 20) &&
              isValidString(data.displayName, 1, 24) &&
-             data.level is int && data.level >= 1 && data.level <= 500 &&
-             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.level is number && data.level >= 1 && data.level <= 500 &&
+             data.xp is number && data.xp >= 0 && data.xp <= 10000000 &&
              isValidStamp(data.updatedAt);
     }
 
@@ -261,12 +268,12 @@ service cloud.firestore {
                'South America', 'Oceania', 'Middle East & Africa'
              ] &&
              isValidString(data.ip, 0, 64) &&
-             data.port is int && data.port >= 1024 && data.port <= 65535 &&
+             data.port is number && data.port >= 1024 && data.port <= 65535 &&
              data.isPrivate is bool &&
-             data.teamSize is int && data.teamSize >= 1 && data.teamSize <= 7 &&
-             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 14 &&
+             data.teamSize is number && data.teamSize >= 1 && data.teamSize <= 7 &&
+             data.maxPlayers is number && data.maxPlayers >= 2 && data.maxPlayers <= 14 &&
              data.maxPlayers == data.teamSize * 2 &&
-             data.players is int && data.players >= 0 && data.players <= data.maxPlayers &&
+             data.players is number && data.players >= 0 && data.players <= data.maxPlayers &&
              isValidStamp(data.updatedAt);
     }
 
@@ -313,9 +320,7 @@ service cloud.firestore {
                        request.resource.data.banned == false &&
                        request.resource.data.banReason == '' &&
                        request.resource.data.bannedBy == '' &&
-                       (request.resource.data.bannedAt is string
-                         ? request.resource.data.bannedAt == ''
-                         : request.resource.data.bannedAt == 0);
+                       isEmptyStamp(request.resource.data.bannedAt);
 
       // Owner update: only while NOT banned, cannot alter identity or ban fields,
       // and capped against single-write XP / upgrade point jumps.
@@ -402,9 +407,7 @@ service cloud.firestore {
                        request.resource.data.status == 'pending' &&
                        request.resource.data.adminNote == '' &&
                        request.resource.data.reviewedBy == '' &&
-                       (request.resource.data.reviewedAt is string
-                         ? request.resource.data.reviewedAt == ''
-                         : request.resource.data.reviewedAt == 0);
+                       isEmptyStamp(request.resource.data.reviewedAt);
 
       // Only admins may review/resolve appeals; original appeal identity/message stay immutable.
       allow update: if isAdmin() &&
