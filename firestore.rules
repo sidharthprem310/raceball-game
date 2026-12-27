@@ -122,7 +122,11 @@ service cloud.firestore {
     }
 
     function isOptionalIntRange(m, key, minVal, maxVal) {
-      return !(key in m) || (m[key] is int && m[key] >= minVal && m[key] <= maxVal);
+      return !(key in m) || (
+        m[key] is number &&
+        m[key] >= minVal && m[key] <= maxVal &&
+        (m[key] is int || math.floor(m[key]) == math.ceil(m[key]))
+      );
     }
 
     function isOptionalBool(m, key) {
@@ -160,24 +164,26 @@ service cloud.firestore {
     function isValidAchievements(m) {
       return m is map &&
              m.size() <= 30 &&
-             m.keys().hasOnly([
-               'first_touch', 'first_goal', 'sharpshooter', 'hat_trick',
-               'power_striker', 'rocket_boost', 'airborne', 'first_win',
-               'pro_champ', 'tuner', 'maxed_out', 'collector', 'graduate'
-             ]) &&
-             isOptionalBool(m, 'first_touch') &&
-             isOptionalBool(m, 'first_goal') &&
-             isOptionalBool(m, 'sharpshooter') &&
-             isOptionalBool(m, 'hat_trick') &&
-             isOptionalBool(m, 'power_striker') &&
-             isOptionalBool(m, 'rocket_boost') &&
-             isOptionalBool(m, 'airborne') &&
-             isOptionalBool(m, 'first_win') &&
-             isOptionalBool(m, 'pro_champ') &&
-             isOptionalBool(m, 'tuner') &&
-             isOptionalBool(m, 'maxed_out') &&
-             isOptionalBool(m, 'collector') &&
-             isOptionalBool(m, 'graduate');
+             (m.size() == 0 || (
+               m.keys().hasOnly([
+                 'first_touch', 'first_goal', 'sharpshooter', 'hat_trick',
+                 'power_striker', 'rocket_boost', 'airborne', 'first_win',
+                 'pro_champ', 'tuner', 'maxed_out', 'collector', 'graduate'
+               ]) &&
+               isOptionalBool(m, 'first_touch') &&
+               isOptionalBool(m, 'first_goal') &&
+               isOptionalBool(m, 'sharpshooter') &&
+               isOptionalBool(m, 'hat_trick') &&
+               isOptionalBool(m, 'power_striker') &&
+               isOptionalBool(m, 'rocket_boost') &&
+               isOptionalBool(m, 'airborne') &&
+               isOptionalBool(m, 'first_win') &&
+               isOptionalBool(m, 'pro_champ') &&
+               isOptionalBool(m, 'tuner') &&
+               isOptionalBool(m, 'maxed_out') &&
+               isOptionalBool(m, 'collector') &&
+               isOptionalBool(m, 'graduate')
+             ));
     }
 
     function isValidCarConfig(m) {
@@ -286,12 +292,14 @@ service cloud.firestore {
       allow create: if isOwner(uid) &&
                        isValidPlayer(request.resource.data, uid) &&
                        (!('email' in request.auth.token) ||
-                        request.resource.data.email == request.auth.token.email) &&
+                        !(request.auth.token.email is string) ||
+                        request.resource.data.email.lower() == request.auth.token.email.lower()) &&
                        request.resource.data.banned == false &&
                        request.resource.data.banReason == '' &&
                        request.resource.data.bannedBy == '' &&
-                       (request.resource.data.bannedAt == '' ||
-                        request.resource.data.bannedAt == 0);
+                       (request.resource.data.bannedAt is string
+                         ? request.resource.data.bannedAt == ''
+                         : request.resource.data.bannedAt == 0);
 
       // Owner update: only while NOT banned, cannot alter identity or ban fields,
       // and capped against single-write XP / upgrade point jumps.
@@ -352,8 +360,9 @@ service cloud.firestore {
                        request.resource.data.status == 'pending' &&
                        request.resource.data.adminNote == '' &&
                        request.resource.data.reviewedBy == '' &&
-                       (request.resource.data.reviewedAt == 0 ||
-                        request.resource.data.reviewedAt == '');
+                       (request.resource.data.reviewedAt is string
+                         ? request.resource.data.reviewedAt == ''
+                         : request.resource.data.reviewedAt == 0);
 
       // Only admins may review/resolve appeals; original appeal identity/message stay immutable.
       allow update: if isAdmin() &&

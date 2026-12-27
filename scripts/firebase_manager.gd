@@ -413,7 +413,7 @@ func _create_or_load_player_doc(preferred_name: String) -> void:
 			display_name = pname
 			_create_initial_player_doc(pname)
 		else:
-			auth_failed.emit("Could not load player profile (HTTP %d)." % code)
+			auth_failed.emit("Could not load player profile (HTTP %d: %s)." % [code, _parse_firestore_error(data, "permission denied")])
 			return
 		_check_admin_role()
 	)
@@ -421,10 +421,11 @@ func _create_or_load_player_doc(preferred_name: String) -> void:
 
 func _create_initial_player_doc(pname: String) -> void:
 	var fcode: String = _friend_code_for_uid(uid)
+	var clean_email: String = email.strip_edges().to_lower()
 	var doc: Dictionary = {
 		"uid": uid,
-		"displayName": pname,
-		"email": email,
+		"displayName": pname.strip_edges().left(24),
+		"email": clean_email,
 		"friendCode": fcode,
 		"xp": 0,
 		"level": 1,
@@ -438,14 +439,17 @@ func _create_initial_player_doc(pname: String) -> void:
 		"bannedBy": "",
 		"updatedAt": int(Time.get_unix_time_from_system()),
 	}
-	var url: String = "%s/players/%s" % [_firestore_base(), uid.uri_encode()]
+	var url: String = "%s/players?documentId=%s" % [_firestore_base(), uid.uri_encode()]
 	var payload: String = JSON.stringify({"fields": _to_firestore_fields(doc)})
-	_do_request(url, HTTPClient.METHOD_PATCH, _auth_headers(), payload, func(ok: bool, code: int, _data: Variant) -> void:
-		if ok and code == 200:
+	_do_request(url, HTTPClient.METHOD_POST, _auth_headers(), payload, func(ok: bool, code: int, data: Variant) -> void:
+		if ok and (code == 200 or code == 201):
 			_apply_loaded_cloud_profile(doc)
 			_push_public_profile(doc)
+		elif code == 409:
+			# Document already exists — reload it cleanly
+			_create_or_load_player_doc(pname)
 		else:
-			auth_failed.emit("Could not create cloud profile (HTTP %d)." % code)
+			auth_failed.emit("Could not create cloud profile (HTTP %d: %s)." % [code, _parse_firestore_error(data, "permission denied")])
 	)
 
 

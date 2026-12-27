@@ -1072,7 +1072,6 @@ func _build_auth_page() -> Control:
 	si_btns.add_theme_constant_override("v_separation", 8)
 	var btn_sync := _make_btn("Sync Cloud Progress", true)
 	btn_sync.pressed.connect(func() -> void:
-		FirebaseAuth.push_player_profile()
 		FirebaseAuth.refresh_my_ban_status()
 		FirebaseAuth.check_email_verified()
 		_show_toast("Syncing cloud progress...")

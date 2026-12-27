@@ -13,7 +13,7 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
-const APP_VERSION := "v1.2.2"
+const APP_VERSION := "v1.2.3"
 const SLOT_COUNT := 3
 
 const TEAM_SIZE_OPTIONS: Array[int] = [1, 2, 3, 5, 7]
