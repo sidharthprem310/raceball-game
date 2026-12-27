@@ -1,0 +1,376 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — RaceBall
+// ===============================================================
+//
+// Collection: admins
+// Document ID: {adminUid} (Firebase Auth UID)
+// Purpose: Server/Console-managed admin allowlist. Client writes are ALWAYS denied.
+//
+// Collection: players
+// Document ID: {uid} (Firebase Auth UID)
+// Fields (all required; strict allowlist):
+//   - uid: string (1-128 chars, immutable, must match {uid})
+//   - displayName: string (1-24 chars)
+//   - email: string (valid email, <= 254 chars, immutable on owner update; private PII)
+//   - friendCode: string (1-20 chars)
+//   - xp: int (0..10000000; max +5000 per owner update)
+//   - level: int (1..500)
+//   - upgradePoints: int (0..5000; max +50 per owner update)
+//   - stats: map (<= 10 known numeric stat keys, non-negative)
+//   - unlockedAchievements: map (<= 30 known achievement IDs -> bool)
+//   - carConfig: map (<= 17 known color/bool/tuning/upgrade keys with bounds)
+//   - banned: bool (false on owner create; admin-only to change)
+//   - banReason: string (<= 300 chars; "" on owner create; admin-only to change)
+//   - bannedAt: int >= 0 or string <= 64 ("" or 0 on owner create; admin-only to change)
+//   - bannedBy: string (<= 128 chars; "" on owner create; admin-only to change)
+//   - updatedAt: int >= 0 or string <= 64
+//
+// Collection: public_profiles
+// Document ID: {uid} (Firebase Auth UID)
+// Fields (all required; strict allowlist — NO PII, NO stats, NO carConfig, NO achievements):
+//   - uid: string (1-128 chars, immutable, must match {uid})
+//   - friendCode: string (1-20 chars)
+//   - displayName: string (1-24 chars)
+//   - level: int (1..500)
+//   - xp: int (0..10000000; max +5000 per owner update)
+//   - updatedAt: int >= 0 or string <= 64
+//
+// Collection: ban_appeals
+// Document ID: {appealId} (auto-generated)
+// Fields (all required; strict allowlist):
+//   - uid: string (1-128 chars, immutable, must match request.auth.uid on create)
+//   - displayName: string (<= 24 chars, immutable on update)
+//   - friendCode: string (<= 20 chars, immutable on update)
+//   - banReason: string (<= 300 chars, immutable on update)
+//   - message: string (5-600 chars, immutable on update)
+//   - status: string ('pending' | 'approved' | 'rejected'; 'pending' on create)
+//   - adminNote: string (<= 400 chars; "" on create; admin-only to change)
+//   - createdAt: int >= 0 or string <= 64 (immutable on update)
+//   - reviewedAt: int >= 0 or string <= 64 (0 or "" on create; admin-only to change)
+//   - reviewedBy: string (<= 128 chars; "" on create; admin-only to change)
+//
+// Query Constraint Note:
+//   Non-admin clients querying `ban_appeals` MUST include
+//   `where('uid', '==', request.auth.uid)` (as done in `load_my_appeals()`),
+//   otherwise Firestore rejects the list query.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // Helper Functions
+    // ---------------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    // Trusted admin authority sourced strictly from server/console-only `admins/{uid}`.
+    function isAdmin() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Requires an existing player record with banned != true (prevents orphaned public profiles).
+    function isPlayerNotBanned(uid) {
+      return exists(/databases/$(database)/documents/players/$(uid)) &&
+             get(/databases/$(database)/documents/players/$(uid)).data.banned != true;
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Accepts Unix epoch ints or short ISO/datetime strings (matches Godot REST client).
+    function isValidStamp(val) {
+      return (val is int && val >= 0) ||
+             (val is string && val.size() <= 64);
+    }
+
+    function isOptionalNonNegNum(m, key, maxVal) {
+      return !(key in m) || (m[key] is number && m[key] >= 0 && m[key] <= maxVal);
+    }
+
+    function isOptionalNumberRange(m, key, minVal, maxVal) {
+      return !(key in m) || (m[key] is number && m[key] >= minVal && m[key] <= maxVal);
+    }
+
+    function isOptionalIntRange(m, key, minVal, maxVal) {
+      return !(key in m) || (m[key] is int && m[key] >= minVal && m[key] <= maxVal);
+    }
+
+    function isOptionalBool(m, key) {
+      return !(key in m) || m[key] is bool;
+    }
+
+    function isOptionalShortString(m, key, maxLen) {
+      return !(key in m) || (m[key] is string && m[key].size() <= maxLen);
+    }
+
+    // ---------------------------------------------------------------
+    // Domain Validators (Called in BOTH create and update rules)
+    // ---------------------------------------------------------------
+
+    function isValidStats(m) {
+      return m is map &&
+             m.size() <= 10 &&
+             m.keys().hasOnly([
+               'goals_total', 'wins_total', 'pro_wins', 'hits_total',
+               'max_shot_kmh', 'boost_pads_collected', 'dodges_total',
+               'supersonic_reached', 'matches_played', 'tutorial_done'
+             ]) &&
+             isOptionalNonNegNum(m, 'goals_total', 100000000) &&
+             isOptionalNonNegNum(m, 'wins_total', 100000000) &&
+             isOptionalNonNegNum(m, 'pro_wins', 100000000) &&
+             isOptionalNonNegNum(m, 'hits_total', 100000000) &&
+             isOptionalNonNegNum(m, 'max_shot_kmh', 10000) &&
+             isOptionalNonNegNum(m, 'boost_pads_collected', 100000000) &&
+             isOptionalNonNegNum(m, 'dodges_total', 100000000) &&
+             isOptionalNonNegNum(m, 'supersonic_reached', 100000000) &&
+             isOptionalNonNegNum(m, 'matches_played', 100000000) &&
+             isOptionalNonNegNum(m, 'tutorial_done', 10000);
+    }
+
+    function isValidAchievements(m) {
+      return m is map &&
+             m.size() <= 30 &&
+             m.keys().hasOnly([
+               'first_touch', 'first_goal', 'sharpshooter', 'hat_trick',
+               'power_striker', 'rocket_boost', 'airborne', 'first_win',
+               'pro_champ', 'tuner', 'maxed_out', 'collector', 'graduate'
+             ]) &&
+             isOptionalBool(m, 'first_touch') &&
+             isOptionalBool(m, 'first_goal') &&
+             isOptionalBool(m, 'sharpshooter') &&
+             isOptionalBool(m, 'hat_trick') &&
+             isOptionalBool(m, 'power_striker') &&
+             isOptionalBool(m, 'rocket_boost') &&
+             isOptionalBool(m, 'airborne') &&
+             isOptionalBool(m, 'first_win') &&
+             isOptionalBool(m, 'pro_champ') &&
+             isOptionalBool(m, 'tuner') &&
+             isOptionalBool(m, 'maxed_out') &&
+             isOptionalBool(m, 'collector') &&
+             isOptionalBool(m, 'graduate');
+    }
+
+    function isValidCarConfig(m) {
+      return m is map &&
+             m.size() <= 17 &&
+             m.keys().hasOnly([
+               'body_color', 'accent_color', 'rim_color', 'underglow_enabled',
+               'underglow_color', 'spoiler_style', 'wheel_scale', 'susp_stiffness',
+               'ride_height', 'steer_tuning', 'grip_tuning', 'jump_tuning',
+               'upg_engine', 'upg_boost', 'upg_handling', 'upg_bumper', 'upg_air'
+             ]) &&
+             isOptionalShortString(m, 'body_color', 12) &&
+             isOptionalShortString(m, 'accent_color', 12) &&
+             isOptionalShortString(m, 'rim_color', 12) &&
+             isOptionalShortString(m, 'underglow_color', 12) &&
+             isOptionalBool(m, 'underglow_enabled') &&
+             isOptionalIntRange(m, 'spoiler_style', 0, 20) &&
+             isOptionalNumberRange(m, 'wheel_scale', -10, 10) &&
+             isOptionalNumberRange(m, 'susp_stiffness', -10, 10) &&
+             isOptionalNumberRange(m, 'ride_height', -10, 10) &&
+             isOptionalNumberRange(m, 'steer_tuning', -10, 10) &&
+             isOptionalNumberRange(m, 'grip_tuning', -10, 10) &&
+             isOptionalNumberRange(m, 'jump_tuning', -10, 10) &&
+             isOptionalIntRange(m, 'upg_engine', 1, 10) &&
+             isOptionalIntRange(m, 'upg_boost', 1, 10) &&
+             isOptionalIntRange(m, 'upg_handling', 1, 10) &&
+             isOptionalIntRange(m, 'upg_bumper', 1, 10) &&
+             isOptionalIntRange(m, 'upg_air', 1, 10);
+    }
+
+    function isValidPlayer(data, uid) {
+      return hasExactFields(data, [
+               'uid', 'displayName', 'email', 'friendCode',
+               'xp', 'level', 'upgradePoints',
+               'stats', 'unlockedAchievements', 'carConfig',
+               'banned', 'banReason', 'bannedAt', 'bannedBy',
+               'updatedAt'
+             ]) &&
+             isValidString(data.uid, 1, 128) && data.uid == uid &&
+             isValidString(data.displayName, 1, 24) &&
+             isValidEmail(data.email) &&
+             isValidString(data.friendCode, 1, 20) &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.level is int && data.level >= 1 && data.level <= 500 &&
+             data.upgradePoints is int && data.upgradePoints >= 0 && data.upgradePoints <= 5000 &&
+             isValidStats(data.stats) &&
+             isValidAchievements(data.unlockedAchievements) &&
+             isValidCarConfig(data.carConfig) &&
+             data.banned is bool &&
+             isValidString(data.banReason, 0, 300) &&
+             isValidStamp(data.bannedAt) &&
+             isValidString(data.bannedBy, 0, 128) &&
+             isValidStamp(data.updatedAt);
+    }
+
+    function isValidPublicProfile(data, uid) {
+      return hasExactFields(data, [
+               'uid', 'friendCode', 'displayName', 'level', 'xp', 'updatedAt'
+             ]) &&
+             isValidString(data.uid, 1, 128) && data.uid == uid &&
+             isValidString(data.friendCode, 1, 20) &&
+             isValidString(data.displayName, 1, 24) &&
+             data.level is int && data.level >= 1 && data.level <= 500 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             isValidStamp(data.updatedAt);
+    }
+
+    function isValidBanAppeal(data) {
+      return hasExactFields(data, [
+               'uid', 'displayName', 'friendCode', 'banReason', 'message',
+               'status', 'adminNote', 'createdAt', 'reviewedAt', 'reviewedBy'
+             ]) &&
+             isValidString(data.uid, 1, 128) &&
+             isValidString(data.displayName, 0, 24) &&
+             isValidString(data.friendCode, 0, 20) &&
+             isValidString(data.banReason, 0, 300) &&
+             isValidString(data.message, 5, 600) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             isValidString(data.adminNote, 0, 400) &&
+             isValidStamp(data.createdAt) &&
+             isValidStamp(data.reviewedAt) &&
+             isValidString(data.reviewedBy, 0, 128);
+    }
+
+    // ---------------------------------------------------------------
+    // Collection: admins/{adminUid}
+    // ---------------------------------------------------------------
+    match /admins/{adminUid} {
+      // Signed-in users may check only their own admin doc; admins may inspect/list all.
+      allow get: if isOwner(adminUid) || isAdmin();
+      allow list: if isAdmin();
+      // Never writable from client SDKs — manage strictly via Firebase Console / Admin SDK.
+      allow write: if false;
+    }
+
+    // ---------------------------------------------------------------
+    // Collection: players/{uid} (PRIVATE — contains PII & gameplay state)
+    // ---------------------------------------------------------------
+    match /players/{uid} {
+      // Private stats, email, achievements, and car tuning: owner or admin only.
+      allow get: if isOwner(uid) || isAdmin();
+      // Block regular players from enumerating other players' private documents/emails.
+      allow list: if isAdmin();
+
+      // Owner creates their own initial document in a clean, unbanned state.
+      allow create: if isOwner(uid) &&
+                       isValidPlayer(request.resource.data, uid) &&
+                       (!('email' in request.auth.token) ||
+                        request.resource.data.email == request.auth.token.email) &&
+                       request.resource.data.banned == false &&
+                       request.resource.data.banReason == '' &&
+                       request.resource.data.bannedBy == '' &&
+                       (request.resource.data.bannedAt == '' ||
+                        request.resource.data.bannedAt == 0);
+
+      // Owner update: only while NOT banned, cannot alter identity or ban fields,
+      // and capped against single-write XP / upgrade point jumps.
+      // Admin update: full schema-validated moderation (ban/unban, edits) with immutable uid.
+      allow update: if isValidPlayer(request.resource.data, uid) && (
+        (
+          isOwner(uid) &&
+          resource.data.banned != true &&
+          areImmutableFieldsUnchanged([
+            'uid', 'email', 'banned', 'banReason', 'bannedAt', 'bannedBy'
+          ]) &&
+          request.resource.data.xp <= resource.data.xp + 5000 &&
+          request.resource.data.upgradePoints <= resource.data.upgradePoints + 50
+        ) || (
+          isAdmin() &&
+          request.resource.data.uid == resource.data.uid
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Collection: public_profiles/{uid} (PUBLIC TO SIGNED-IN USERS — NO PII)
+    // ---------------------------------------------------------------
+    match /public_profiles/{uid} {
+      allow read: if isAuthenticated();
+
+      // Owner (only if player doc exists and is not banned) or admin.
+      allow create: if isValidPublicProfile(request.resource.data, uid) &&
+                       ((isOwner(uid) && isPlayerNotBanned(uid)) || isAdmin());
+
+      allow update: if isValidPublicProfile(request.resource.data, uid) &&
+                       request.resource.data.uid == resource.data.uid &&
+                       (
+                         (
+                           isOwner(uid) &&
+                           isPlayerNotBanned(uid) &&
+                           request.resource.data.xp <= resource.data.xp + 5000
+                         ) ||
+                         isAdmin()
+                       );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Collection: ban_appeals/{appealId}
+    // ---------------------------------------------------------------
+    match /ban_appeals/{appealId} {
+      // Non-admin list queries MUST filter `where('uid', '==', auth.uid)`.
+      allow read: if isDocOwner() || isAdmin();
+
+      // Any authenticated user (including banned players) may file a pending appeal for themselves.
+      allow create: if isAuthenticated() &&
+                       isValidBanAppeal(request.resource.data) &&
+                       request.resource.data.uid == request.auth.uid &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.adminNote == '' &&
+                       request.resource.data.reviewedBy == '' &&
+                       (request.resource.data.reviewedAt == 0 ||
+                        request.resource.data.reviewedAt == '');
+
+      // Only admins may review/resolve appeals; original appeal identity/message stay immutable.
+      allow update: if isAdmin() &&
+                       isValidBanAppeal(request.resource.data) &&
+                       areImmutableFieldsUnchanged([
+                         'uid', 'displayName', 'friendCode',
+                         'banReason', 'message', 'createdAt'
+                       ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Default Deny Catch-All
+    // ---------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

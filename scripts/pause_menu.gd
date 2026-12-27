@@ -137,12 +137,17 @@ func _build_ui() -> void:
 	_backdrop.color = Color(0.02, 0.04, 0.08, 0.66)
 	add_child(_backdrop)
 
-	var center := CenterContainer.new()
+	var center := MarginContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.add_theme_constant_override("margin_left", 40)
+	center.add_theme_constant_override("margin_right", 40)
+	center.add_theme_constant_override("margin_top", 28)
+	center.add_theme_constant_override("margin_bottom", 28)
 	add_child(center)
 
 	_panel = PanelContainer.new()
-	_panel.custom_minimum_size = Vector2(920, 560)
+	_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_panel.add_theme_stylebox_override("panel", _style_panel)
 	center.add_child(_panel)
 
@@ -523,16 +528,20 @@ func _build_display_page() -> Control:
 	var res_labels: Array[String] = []
 	for rp: Dictionary in GameSettings.RESOLUTION_PRESETS:
 		res_labels.append(str(rp["label"]))
-	_add_option_row(vb, "Game Resolution", res_labels, int(GameSettings.display.get("resolution_idx", 3)), func(idx: int) -> void:
+	var is_mob: bool = OS.has_feature("mobile")
+	var res_opt := _add_option_row(vb, "Game Resolution", res_labels, int(GameSettings.display.get("resolution_idx", 3)), func(idx: int) -> void:
 		GameSettings.display["resolution_idx"] = idx
 		GameSettings.apply_display()
 		GameSettings.save_all()
 	)
-	_add_option_row(vb, "Display Mode", ["Windowed", "Borderless", "Fullscreen"], int(GameSettings.display["window_mode"]), func(idx: int) -> void:
+	res_opt.disabled = is_mob or (int(GameSettings.display.get("window_mode", 0)) != 0)
+	var mode_opt := _add_option_row(vb, "Display Mode", ["Windowed", "Borderless", "Fullscreen"], int(GameSettings.display["window_mode"]), func(idx: int) -> void:
 		GameSettings.display["window_mode"] = idx
+		res_opt.disabled = is_mob or (idx != 0)
 		GameSettings.apply_display()
 		GameSettings.save_all()
 	)
+	mode_opt.disabled = is_mob
 	_add_toggle_row(vb, "VSync", bool(GameSettings.display["vsync"]), func(v: bool) -> void:
 		GameSettings.display["vsync"] = v
 		GameSettings.apply_display()
@@ -636,7 +645,7 @@ func _build_multiplayer_page() -> Control:
 	modes_grid.add_theme_constant_override("separation", 10)
 	var btn_free := _make_std_button("Solo Free Play")
 	btn_free.pressed.connect(func() -> void: _switch_mode("free_play"))
-	var btn_ai := _make_primary_button("Offline: 1v1 vs AI")
+	var btn_ai := _make_primary_button("Offline: %dv%d vs AI" % [GameSettings.mp_team_size, GameSettings.mp_team_size])
 	btn_ai.pressed.connect(func() -> void: _switch_mode("vs_ai"))
 	var btn_local := _make_std_button("Local 2P (Shared KB)")
 	btn_local.pressed.connect(func() -> void: _switch_mode("local_2p"))
@@ -670,7 +679,7 @@ func _build_multiplayer_page() -> Control:
 
 	vb.add_child(HSeparator.new())
 	var lan_title := Label.new()
-	lan_title.text = "LAN Multiplayer (Human 1v1 — No Bots Allowed)"
+	lan_title.text = "LAN Multiplayer (Human PvP %dv%d — No Bots Allowed)" % [GameSettings.mp_team_size, GameSettings.mp_team_size]
 	lan_title.add_theme_font_size_override("font_size", 17)
 	vb.add_child(lan_title)
 
@@ -715,7 +724,7 @@ func _build_multiplayer_page() -> Control:
 		if _network != null:
 			var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
 			var reg: String = reg_opt.get_item_text(reg_opt.selected)
-			if _network.host_room(rname_edit.text, GameSettings.get_profile_name(GameSettings.active_profile_p1), reg, pin_edit.text, p, GameSettings.mp_team_size):
+			if _network.host_room(rname_edit.text, GameSettings.get_active_display_name(), reg, pin_edit.text, p, GameSettings.mp_team_size):
 				_switch_mode("lan")
 	)
 	var btn_join := _make_std_button("Join Room")

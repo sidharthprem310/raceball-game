@@ -20,6 +20,24 @@ var _status_toast: Label
 var _toast_timer: float = 0.0
 var _progress_summary: Label
 var _corner_stats_label: Label
+var _play_stats_label: Label
+var _preview_env: Environment
+var _preview_sun: DirectionalLight3D
+var _auth_nav_btn: Button
+var _admin_nav_btn: Button
+var _admin_panel: AdminPanel
+var _auth_status_lbl: Label
+var _auth_email_in: LineEdit
+var _auth_pass_in: LineEdit
+var _auth_name_in: LineEdit
+var _auth_signed_in_box: VBoxContainer
+var _auth_logged_out_box: VBoxContainer
+var _auth_user_lbl: Label
+var _ban_box: VBoxContainer
+var _ban_reason_lbl: Label
+var _appeal_input: TextEdit
+var _appeal_status_lbl: Label
+var _my_appeals_list: VBoxContainer
 var _exit_dialog: ConfirmationDialog
 var _delete_dialog: ConfirmationDialog
 var _pending_delete_slot: int = -1
@@ -87,15 +105,47 @@ func _ready() -> void:
 	_init_styles()
 	_build_live_3d_preview()
 	_build_ui()
-	_close_overlay()
 	_updater.check_now()
+
+	FirebaseAuth.auth_state_changed.connect(_on_auth_state_changed)
+	FirebaseAuth.auth_failed.connect(func(msg: String) -> void:
+		if _auth_status_lbl != null:
+			_auth_status_lbl.text = msg
+			_auth_status_lbl.modulate = Color(1.0, 0.48, 0.48)
+		_show_toast(msg)
+	)
+	FirebaseAuth.status_message.connect(func(msg: String) -> void:
+		if _auth_status_lbl != null:
+			_auth_status_lbl.text = msg
+			_auth_status_lbl.modulate = Color(0.55, 0.96, 0.66)
+		_show_toast(msg)
+	)
+	FirebaseAuth.admin_status_changed.connect(func(_is_adm: bool) -> void: _refresh_auth_ui())
+	FirebaseAuth.ban_status_changed.connect(func(_is_b: bool, _r: String) -> void: _refresh_auth_ui())
+	FirebaseAuth.appeal_submitted.connect(func(ok: bool, msg: String) -> void:
+		if _appeal_status_lbl != null:
+			_appeal_status_lbl.text = msg
+			_appeal_status_lbl.modulate = Color(0.45, 1.0, 0.62) if ok else Color(1.0, 0.48, 0.48)
+		_show_toast(msg)
+	)
+	FirebaseAuth.appeals_loaded.connect(_on_my_appeals_loaded)
+
+	GameSettings.settings_changed.connect(_apply_preview_graphics)
 	GameSettings.progress_changed.connect(func(_p: int, _x: int) -> void: _refresh_progress())
 	GameSettings.profiles_changed.connect(func() -> void:
 		_refresh_progress()
 		_refresh_profiles_ui()
 		_refresh_achievements()
 	)
+	_apply_preview_graphics()
+	_refresh_auth_ui()
 	_refresh_progress()
+
+	# Require explicit Sign In or Guest selection so no personal name ever leaks before login
+	if not FirebaseAuth.is_signed_in and not FirebaseAuth.is_guest_mode:
+		_show_page("auth")
+	else:
+		_close_overlay()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -156,16 +206,18 @@ func _build_live_3d_preview() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.8
-	env.glow_enabled = true
+	env.glow_enabled = bool(GameSettings.graphics.get("glow", true))
 	env.glow_intensity = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_preview_env = env
 	world_env.environment = env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, 35.0, 0.0)
 	sun.light_energy = 1.45
-	sun.shadow_enabled = true
+	sun.shadow_enabled = bool(GameSettings.graphics.get("shadows", true))
+	_preview_sun = sun
 	add_child(sun)
 
 	# Reuse real PitchBuilder stadium
@@ -360,8 +412,9 @@ func _build_ui() -> void:
 
 	var nav_items: Array[Array] = [
 		["play", "Play"],
+		["auth", "Account / Sign In"],
 		["online", "Play Online / Rooms"],
-		["profiles", "Player Profiles"],
+		["profiles", "Local Profiles"],
 		["garage", "Car & Upgrades"],
 		["saves", "Save / Load Progress"],
 		["achievements", "Achievements"],
@@ -369,11 +422,18 @@ func _build_ui() -> void:
 		["info", "Game Info"],
 		["credits", "Credits"],
 		["terms", "Terms & Conditions"],
+		["admin", "Admin Panel"],
 	]
 	for item: Array in nav_items:
 		var id: String = str(item[0])
 		var text: String = str(item[1])
 		var btn := _make_btn(text, id == "play")
+		if id == "admin":
+			btn.visible = false
+			btn.modulate = Color(1.0, 0.84, 0.28)
+			_admin_nav_btn = btn
+		elif id == "auth":
+			_auth_nav_btn = btn
 		btn.pressed.connect(func() -> void:
 			_sound.play_click()
 			if _active_page == id:
@@ -404,11 +464,11 @@ func _build_ui() -> void:
 
 	_content_panel = PanelContainer.new()
 	_content_panel.visible = false
-	_content_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_content_panel.offset_left = -360.0
-	_content_panel.offset_right = 360.0
-	_content_panel.offset_top = -270.0
-	_content_panel.offset_bottom = 270.0
+	_content_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_content_panel.offset_left = 12.0
+	_content_panel.offset_right = -12.0
+	_content_panel.offset_top = 8.0
+	_content_panel.offset_bottom = -52.0
 	_content_panel.add_theme_stylebox_override("panel", _style_panel)
 	right_space.add_child(_content_panel)
 
@@ -450,6 +510,7 @@ func _build_ui() -> void:
 	scroll.add_child(holder)
 
 	_pages["play"] = _build_play_page()
+	_pages["auth"] = _build_auth_page()
 	_pages["online"] = _build_online_page()
 	_pages["profiles"] = _build_profiles_page()
 	_pages["garage"] = _build_garage_page()
@@ -459,6 +520,9 @@ func _build_ui() -> void:
 	_pages["info"] = _build_info_page()
 	_pages["credits"] = _build_credits_page()
 	_pages["terms"] = _build_terms_page()
+	_admin_panel = AdminPanel.new()
+	_admin_panel.toast_requested.connect(_show_toast)
+	_pages["admin"] = _admin_panel
 
 	for k: String in _pages.keys():
 		var p: Control = _pages[k]
@@ -597,13 +661,72 @@ func _show_page(id: String) -> void:
 		_refresh_garage_upgrades()
 	elif id == "profiles":
 		_refresh_profiles_ui()
+	elif id == "auth":
+		_refresh_auth_ui()
+		if FirebaseAuth.is_signed_in:
+			FirebaseAuth.load_my_appeals()
+	elif id == "admin":
+		if _admin_panel != null:
+			_admin_panel.refresh_all()
 	elif id == "online":
+		if _host_name_input != null and FirebaseAuth.is_signed_in:
+			_host_name_input.text = GameSettings.get_active_display_name()
 		if _network != null:
 			_network.start_discovery()
 		_refresh_discovered_rooms()
 		_refresh_shield_status()
 	elif _network != null:
 		_network.stop_discovery()
+
+
+func _apply_preview_graphics() -> void:
+	if _preview_env != null:
+		_preview_env.glow_enabled = bool(GameSettings.graphics.get("glow", true))
+	if _preview_sun != null:
+		_preview_sun.shadow_enabled = bool(GameSettings.graphics.get("shadows", true))
+
+
+func _on_auth_state_changed(signed_in: bool) -> void:
+	_refresh_auth_ui()
+	_refresh_progress()
+	if signed_in:
+		_show_toast("Signed in as %s!" % FirebaseAuth.get_auth_label())
+		if _host_name_input != null:
+			_host_name_input.text = GameSettings.get_active_display_name()
+		if not FirebaseAuth.is_banned:
+			_close_overlay()
+
+
+func _refresh_auth_ui() -> void:
+	if _admin_nav_btn != null:
+		_admin_nav_btn.visible = FirebaseAuth.is_signed_in and FirebaseAuth.is_admin
+	if _auth_nav_btn != null:
+		if FirebaseAuth.is_signed_in:
+			_auth_nav_btn.text = "Account (%s)" % GameSettings.get_active_display_name().left(12)
+		elif FirebaseAuth.is_guest_mode:
+			_auth_nav_btn.text = "Account (Guest)"
+		else:
+			_auth_nav_btn.text = "Account / Sign In"
+	if _auth_signed_in_box != null:
+		_auth_signed_in_box.visible = FirebaseAuth.is_signed_in
+	if _auth_logged_out_box != null:
+		_auth_logged_out_box.visible = not FirebaseAuth.is_signed_in
+	if _auth_user_lbl != null and FirebaseAuth.is_signed_in:
+		var role_txt: String = "  [DEVELOPER ADMIN]" if FirebaseAuth.is_admin else ""
+		var st_txt: String = "BANNED" if FirebaseAuth.is_banned else "ACTIVE"
+		_auth_user_lbl.text = "Signed in: %s%s\nEmail: %s\nStatus: %s   |   Level %d (%d XP)" % [
+			FirebaseAuth.display_name,
+			role_txt,
+			FirebaseAuth.email,
+			st_txt,
+			GameSettings.get_level_from_xp(GameSettings.total_xp),
+			GameSettings.total_xp,
+		]
+	if _ban_box != null:
+		_ban_box.visible = FirebaseAuth.is_signed_in and FirebaseAuth.is_banned
+	if _ban_reason_lbl != null and FirebaseAuth.is_banned:
+		var br: String = FirebaseAuth.ban_reason if not FirebaseAuth.ban_reason.is_empty() else "Fair-play violation / cheating detected."
+		_ban_reason_lbl.text = "Your account is currently BANNED from Single Player & Multiplayer.\nReason: %s\n\nYou can submit a request below asking Admin (Sidharth Prem) to review and revoke your ban." % br
 
 
 func _make_btn(txt: String, primary: bool) -> Button:
@@ -635,6 +758,18 @@ func _show_toast(msg: String) -> void:
 
 
 func _launch_arena(mode: String, difficulty: int = -1, tutorial: bool = false) -> void:
+	if FirebaseAuth.is_signed_in and FirebaseAuth.is_banned:
+		_show_toast("Account is banned! Open Account to submit an unban appeal.")
+		_show_page("auth")
+		return
+	if not FirebaseAuth.can_play_single_player():
+		_show_toast("Please sign in (or choose Guest mode) first.")
+		_show_page("auth")
+		return
+	if mode == "lan" and not FirebaseAuth.can_play_multiplayer():
+		_show_toast("Sign in with an authorized account to play online multiplayer!")
+		_show_page("auth")
+		return
 	GameSettings.set_game_mode(mode, difficulty, tutorial)
 	GameSettings.save_all()
 	_sound.play_click()
@@ -642,24 +777,191 @@ func _launch_arena(mode: String, difficulty: int = -1, tutorial: bool = false) -
 
 
 func _refresh_progress() -> void:
+	var ach_done: int = GameSettings.get_unlocked_achievement_count()
+	var shown_name: String = FirebaseAuth.get_auth_label()
 	if _progress_summary != null:
-		var ach_done: int = GameSettings.get_unlocked_achievement_count()
-		var p1_name: String = GameSettings.get_profile_name(GameSettings.active_profile_p1)
-		_progress_summary.text = "%s  |  XP: %d  |  Pts: %d  |  Ach: %d/%d" % [
-			p1_name,
-			GameSettings.total_xp,
-			GameSettings.upgrade_points,
-			ach_done,
-			GameSettings.ACHIEVEMENTS.size()
-		]
+		if not FirebaseAuth.is_signed_in and not FirebaseAuth.is_guest_mode:
+			_progress_summary.text = "Not Signed In — Login to load profile"
+		else:
+			_progress_summary.text = "%s  |  Lv.%d  |  XP: %d  |  Pts: %d  |  Ach: %d/%d" % [
+				shown_name,
+				GameSettings.get_level_from_xp(GameSettings.total_xp),
+				GameSettings.total_xp,
+				GameSettings.upgrade_points,
+				ach_done,
+				GameSettings.ACHIEVEMENTS.size()
+			]
+	var hl_text: String = "Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
+		int(GameSettings.stats.get("goals_total", 0)),
+		int(GameSettings.stats.get("wins_total", 0)),
+		int(roundf(float(GameSettings.stats.get("max_shot_kmh", 0.0)))),
+		int(GameSettings.stats.get("boost_pads_collected", 0)),
+	]
 	if _corner_stats_label != null:
-		_corner_stats_label.text = "Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
-			int(GameSettings.stats.get("goals_total", 0)),
-			int(GameSettings.stats.get("wins_total", 0)),
-			int(roundf(float(GameSettings.stats.get("max_shot_kmh", 0.0)))),
-			int(GameSettings.stats.get("boost_pads_collected", 0)),
-		]
+		_corner_stats_label.text = hl_text
+	if _play_stats_label != null:
+		_play_stats_label.text = "Career Highlights:  " + hl_text
 	_refresh_garage_upgrades()
+
+
+func _build_auth_page() -> Control:
+	var vb := _make_page_header("Account & Authentication (Firebase)")
+
+	if not FirebaseAuth.is_configured:
+		var warn := Label.new()
+		warn.text = "Setup Notice: " + FirebaseAuth.get_setup_hint()
+		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warn.modulate = Color(1.0, 0.78, 0.28)
+		vb.add_child(warn)
+
+	_auth_status_lbl = Label.new()
+	_auth_status_lbl.text = "Sign in so only your name, profile, XP, and achievements appear on your devices."
+	_auth_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_auth_status_lbl.modulate = Color(0.75, 0.90, 1.0)
+	vb.add_child(_auth_status_lbl)
+
+	# Logged-out Sign In / Sign Up Box
+	_auth_logged_out_box = VBoxContainer.new()
+	_auth_logged_out_box.add_theme_constant_override("separation", 10)
+	_auth_name_in = LineEdit.new()
+	_auth_name_in.placeholder_text = "Display Name (for Create Account)"
+	_auth_logged_out_box.add_child(_auth_name_in)
+	_auth_email_in = LineEdit.new()
+	_auth_email_in.placeholder_text = "Email address"
+	_auth_logged_out_box.add_child(_auth_email_in)
+	_auth_pass_in = LineEdit.new()
+	_auth_pass_in.secret = true
+	_auth_pass_in.placeholder_text = "Password (min 6 characters)"
+	_auth_logged_out_box.add_child(_auth_pass_in)
+
+	var a_btns := HFlowContainer.new()
+	a_btns.add_theme_constant_override("h_separation", 10)
+	a_btns.add_theme_constant_override("v_separation", 8)
+	var btn_login := _make_btn("Sign In", true)
+	btn_login.custom_minimum_size = Vector2(130, 42)
+	btn_login.pressed.connect(func() -> void:
+		_auth_status_lbl.text = "Signing in..."
+		FirebaseAuth.sign_in(_auth_email_in.text, _auth_pass_in.text)
+	)
+	var btn_reg := _make_btn("Create Account", false)
+	btn_reg.custom_minimum_size = Vector2(150, 42)
+	btn_reg.pressed.connect(func() -> void:
+		_auth_status_lbl.text = "Creating account..."
+		FirebaseAuth.sign_up(_auth_email_in.text, _auth_pass_in.text, _auth_name_in.text)
+	)
+	var btn_reset := _make_btn("Forgot Password", false)
+	btn_reset.pressed.connect(func() -> void:
+		FirebaseAuth.send_password_reset(_auth_email_in.text)
+	)
+	var btn_guest := _make_btn("Continue as Guest (Offline)", false)
+	btn_guest.pressed.connect(func() -> void:
+		FirebaseAuth.enter_guest_mode()
+		_refresh_auth_ui()
+		_refresh_progress()
+		_close_overlay()
+	)
+	a_btns.add_child(btn_login)
+	a_btns.add_child(btn_reg)
+	a_btns.add_child(btn_reset)
+	a_btns.add_child(btn_guest)
+	_auth_logged_out_box.add_child(a_btns)
+	vb.add_child(_auth_logged_out_box)
+
+	# Logged-in Account Box
+	_auth_signed_in_box = VBoxContainer.new()
+	_auth_signed_in_box.visible = false
+	_auth_signed_in_box.add_theme_constant_override("separation", 10)
+	_auth_user_lbl = Label.new()
+	_auth_user_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_auth_user_lbl.add_theme_font_size_override("font_size", 15)
+	_auth_signed_in_box.add_child(_auth_user_lbl)
+
+	var si_btns := HFlowContainer.new()
+	si_btns.add_theme_constant_override("h_separation", 10)
+	si_btns.add_theme_constant_override("v_separation", 8)
+	var btn_sync := _make_btn("Sync Cloud Progress", true)
+	btn_sync.pressed.connect(func() -> void:
+		FirebaseAuth.push_player_profile()
+		FirebaseAuth.refresh_my_ban_status()
+		_show_toast("Syncing with Firebase...")
+	)
+	var btn_logout := _make_btn("Sign Out", false)
+	btn_logout.modulate = Color(1.0, 0.60, 0.60)
+	btn_logout.pressed.connect(func() -> void:
+		FirebaseAuth.sign_out()
+		_refresh_auth_ui()
+		_refresh_progress()
+	)
+	si_btns.add_child(btn_sync)
+	si_btns.add_child(btn_logout)
+	_auth_signed_in_box.add_child(si_btns)
+
+	# Banned Account Banner + Unban Appeal Request Form
+	_ban_box = VBoxContainer.new()
+	_ban_box.visible = false
+	_ban_box.add_theme_constant_override("separation", 8)
+	var ban_card := PanelContainer.new()
+	ban_card.add_theme_stylebox_override("panel", _style_card)
+	var bm := MarginContainer.new()
+	bm.add_theme_constant_override("margin_left", 14)
+	bm.add_theme_constant_override("margin_right", 14)
+	bm.add_theme_constant_override("margin_top", 12)
+	bm.add_theme_constant_override("margin_bottom", 12)
+	ban_card.add_child(bm)
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 8)
+	bm.add_child(bv)
+	var bt := Label.new()
+	bt.text = "ACCOUNT BANNED — Request Admin Review"
+	bt.add_theme_font_size_override("font_size", 18)
+	bt.modulate = Color(1.0, 0.36, 0.36)
+	bv.add_child(bt)
+	_ban_reason_lbl = Label.new()
+	_ban_reason_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bv.add_child(_ban_reason_lbl)
+	_appeal_input = TextEdit.new()
+	_appeal_input.custom_minimum_size = Vector2(0, 84)
+	_appeal_input.placeholder_text = "Explain politely why your ban should be revoked..."
+	bv.add_child(_appeal_input)
+	var btn_appeal := _make_btn("Request Admin to Revoke Ban", true)
+	btn_appeal.pressed.connect(func() -> void:
+		FirebaseAuth.submit_ban_appeal(_appeal_input.text)
+		_appeal_input.text = ""
+	)
+	bv.add_child(btn_appeal)
+	_appeal_status_lbl = Label.new()
+	_appeal_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bv.add_child(_appeal_status_lbl)
+	_ban_box.add_child(ban_card)
+	_auth_signed_in_box.add_child(_ban_box)
+
+	_my_appeals_list = VBoxContainer.new()
+	_my_appeals_list.add_theme_constant_override("separation", 6)
+	_auth_signed_in_box.add_child(_my_appeals_list)
+	vb.add_child(_auth_signed_in_box)
+	return vb
+
+
+func _on_my_appeals_loaded(appeals: Array[Dictionary]) -> void:
+	if _my_appeals_list == null:
+		return
+	for c: Node in _my_appeals_list.get_children():
+		_my_appeals_list.remove_child(c)
+		c.queue_free()
+	if appeals.is_empty():
+		return
+	var h := Label.new()
+	h.text = "Your Ban Appeal History:"
+	h.modulate = Color(0.76, 0.88, 1.0)
+	_my_appeals_list.add_child(h)
+	for a: Dictionary in appeals:
+		var st: String = str(a.get("status", "pending")).to_upper()
+		var note: String = str(a.get("adminNote", ""))
+		var lbl := Label.new()
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.text = "[%s] \"%s\"%s" % [st, str(a.get("message", "")), ("\n  Admin note: " + note) if not note.is_empty() else ""]
+		lbl.modulate = Color(1.0, 0.82, 0.25) if st == "PENDING" else (Color(0.42, 1.0, 0.58) if st == "APPROVED" else Color(1.0, 0.48, 0.48))
+		_my_appeals_list.add_child(lbl)
 
 
 func _build_play_page() -> Control:
@@ -767,14 +1069,14 @@ func _build_play_page() -> Control:
 	sm.add_theme_constant_override("margin_top", 10)
 	sm.add_theme_constant_override("margin_bottom", 10)
 	stats_card.add_child(sm)
-	var st_lbl := Label.new()
-	st_lbl.text = "Career Highlights:  Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
+	_play_stats_label = Label.new()
+	_play_stats_label.text = "Career Highlights:  Goals: %d   |   Wins: %d   |   Best Shot: %d KM/H   |   Boost Pads: %d" % [
 		int(GameSettings.stats.get("goals_total", 0)),
 		int(GameSettings.stats.get("wins_total", 0)),
 		int(roundf(float(GameSettings.stats.get("max_shot_kmh", 0.0)))),
 		int(GameSettings.stats.get("boost_pads_collected", 0)),
 	]
-	sm.add_child(st_lbl)
+	sm.add_child(_play_stats_label)
 	vb.add_child(stats_card)
 	return vb
 
@@ -844,7 +1146,7 @@ func _build_online_page() -> Control:
 	hn_lbl.text = "Host:"
 	rname_row.add_child(hn_lbl)
 	_host_name_input = LineEdit.new()
-	_host_name_input.text = "Player 1"
+	_host_name_input.text = GameSettings.get_active_display_name()
 	_host_name_input.custom_minimum_size = Vector2(120, 0)
 	rname_row.add_child(_host_name_input)
 	rv.add_child(rname_row)
@@ -1526,16 +1828,18 @@ func _build_settings_page() -> Control:
 	btn_open_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(btn_open_note)
 
-	var q_row := HBoxContainer.new()
-	q_row.add_theme_constant_override("separation", 10)
+	var q_row := HFlowContainer.new()
+	q_row.add_theme_constant_override("h_separation", 8)
+	q_row.add_theme_constant_override("v_separation", 8)
 	var ql := Label.new()
 	ql.text = "Graphics Quality:"
-	ql.custom_minimum_size = Vector2(180, 0)
+	ql.custom_minimum_size = Vector2(150, 0)
 	q_row.add_child(ql)
 	var q_btns: Array[Button] = []
 	for pair: Array in [["Low", 0], ["Medium", 1], ["High", 2], ["Ultra", 3]]:
 		var preset: int = int(pair[1])
 		var qb := _make_btn(str(pair[0]), preset == int(GameSettings.graphics["quality"]))
+		qb.custom_minimum_size = Vector2(88, 38)
 		qb.pressed.connect(func() -> void:
 			GameSettings.apply_quality_preset(preset)
 			for i in range(q_btns.size()):
@@ -1577,24 +1881,29 @@ func _build_settings_page() -> Control:
 	vb.add_child(fps_cb)
 
 	var res_opt := OptionButton.new()
-	var d_row := HBoxContainer.new()
-	d_row.add_theme_constant_override("separation", 10)
+	var is_mob: bool = OS.has_feature("mobile")
+	var d_row := HFlowContainer.new()
+	d_row.add_theme_constant_override("h_separation", 8)
+	d_row.add_theme_constant_override("v_separation", 8)
 	var dl := Label.new()
 	dl.text = "Display Mode:"
-	dl.custom_minimum_size = Vector2(180, 0)
+	dl.custom_minimum_size = Vector2(150, 0)
 	d_row.add_child(dl)
 	var d_btns: Array[Button] = []
 	var cur_d_mode: int = clampi(int(GameSettings.display.get("window_mode", 0)), 0, 2)
 	for pair: Array in [["Windowed", 0], ["Borderless", 1], ["Fullscreen", 2]]:
 		var m_idx: int = int(pair[1])
 		var db := _make_btn(str(pair[0]), m_idx == cur_d_mode)
+		db.custom_minimum_size = Vector2(114, 38)
+		db.clip_text = false
+		db.disabled = is_mob
 		db.pressed.connect(func() -> void:
 			GameSettings.display["window_mode"] = m_idx
 			GameSettings.apply_display()
 			GameSettings.save_all()
 			for i in range(d_btns.size()):
 				d_btns[i].add_theme_stylebox_override("normal", _style_btn_primary if i == m_idx else _style_btn)
-			res_opt.disabled = (m_idx != 0)
+			res_opt.disabled = is_mob or (m_idx != 0)
 			_show_toast("Display mode set to %s" % str(pair[0]))
 		)
 		d_btns.append(db)
@@ -1605,10 +1914,11 @@ func _build_settings_page() -> Control:
 	res_row.add_theme_constant_override("separation", 10)
 	var rl_lbl := Label.new()
 	rl_lbl.text = "Game Resolution:"
-	rl_lbl.custom_minimum_size = Vector2(180, 0)
+	rl_lbl.custom_minimum_size = Vector2(150, 0)
 	res_row.add_child(rl_lbl)
 	res_opt.focus_mode = Control.FOCUS_NONE
-	res_opt.disabled = (cur_d_mode != 0)
+	res_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_opt.disabled = is_mob or (cur_d_mode != 0)
 	for rp: Dictionary in GameSettings.RESOLUTION_PRESETS:
 		res_opt.add_item(str(rp["label"]))
 	res_opt.selected = clampi(int(GameSettings.display.get("resolution_idx", 3)), 0, GameSettings.RESOLUTION_PRESETS.size() - 1)
@@ -1620,6 +1930,13 @@ func _build_settings_page() -> Control:
 	)
 	res_row.add_child(res_opt)
 	vb.add_child(res_row)
+	if is_mob:
+		var mob_note := Label.new()
+		mob_note.text = "On Android, use Render Scale / Quality Preset above to adjust sharpness & FPS."
+		mob_note.add_theme_font_size_override("font_size", 11)
+		mob_note.modulate = Color(0.75, 0.85, 0.96)
+		mob_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vb.add_child(mob_note)
 
 	var sens_row := HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", 10)
@@ -1765,20 +2082,20 @@ func _build_terms_page() -> Control:
 	var vb := _make_page_header("Terms & Conditions")
 	var txt := Label.new()
 	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	txt.text = """Terms & Conditions — RaceBall (v1.0)
+	txt.text = """Terms & Conditions — RaceBall (%s)
 
-1. Local Data & Saves:
-RaceBall stores settings, car configurations, achievements, and manual save slots locally on your device inside Godot's user data folder (user://). No personal information is collected or uploaded to external servers.
+1. Accounts & Cloud Sync (Firebase):
+RaceBall uses Google Firebase Authentication and Cloud Firestore so your player name, XP, level, upgrades, stats, and achievements sync securely across your devices only after you sign in. Public cards expose only your Display Name, Level, XP, and Friend Code.
 
-2. LAN Multiplayer:
-Room hosting and joining use direct peer-to-peer UDP connections over your local network (default port 7777). Only connect with hosts you trust.
+2. Fair Play, Bans & Appeals:
+Cheating, hacking, bot attacks, or abusive behavior in Single Player or Multiplayer may result in an account ban issued by the developer admin. Banned players may submit a polite unban appeal from the Account screen for admin review.
 
-3. Software License & Warranty:
-RaceBall is provided "as is" without warranties of any kind. You are free to play, test, and customize your copy of the project on supported desktop and mobile devices.
+3. Local Data & LAN Multiplayer:
+Settings, display preferences, and manual offline save slots are stored locally in user://. LAN rooms use direct peer-to-peer UDP connections. Only connect with hosts you trust.
 
-4. Community & Fair Play:
-Have fun, experiment with physics tuning, and compete fairly in local and LAN matches.
+4. Software License & Warranty:
+RaceBall is provided "as is" without warranties of any kind.
 
-Copyright © 2026 Sidharth Prem"""
+Copyright © 2026 Sidharth Prem""" % GameSettings.APP_VERSION
 	vb.add_child(txt)
 	return vb

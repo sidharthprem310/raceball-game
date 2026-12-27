@@ -20,6 +20,7 @@ config/windows_native_icon="res://icon.ico"
 
 GodotAntigravityRuntime="*uid://b0kawsq1yxeln"
 GameSettings="*res://scripts/game_settings.gd"
+FirebaseAuth="*res://scripts/firebase_manager.gd"
 
 [display]
 

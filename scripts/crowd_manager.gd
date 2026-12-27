@@ -55,6 +55,7 @@ var _blue_cheer_timer: float = 0.0
 var _orange_cheer_timer: float = 0.0
 var _chant_timer: float = 0.0
 var _time: float = 0.0
+var _anim_accum: float = 0.0
 
 var _chant_label_blue: Label3D
 var _chant_label_orange: Label3D
@@ -352,6 +353,12 @@ func _process(delta: float) -> void:
 			if _chant_label_orange != null:
 				_chant_label_orange.visible = false
 
+	var q: int = int(GameSettings.graphics.get("quality", 1))
+	var step_interval: float = 0.05 if q <= 1 else (0.033 if q == 2 else 0.0)
+	_anim_accum += delta
+	if step_interval > 0.0 and _anim_accum < step_interval:
+		return
+	_anim_accum = 0.0
 	_animate_team(_blue_mm, _blue_flags_mm, _blue_bases, _blue_phases, _blue_facing, _blue_energy, _blue_cheer_timer > 0.0)
 	_animate_team(_orange_mm, _orange_flags_mm, _orange_bases, _orange_phases, _orange_facing, _orange_energy, _orange_cheer_timer > 0.0)
 

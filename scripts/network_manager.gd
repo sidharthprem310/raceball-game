@@ -123,6 +123,9 @@ func _process(delta: float) -> void:
 
 
 func host_room(r_name: String, h_name: String, r_region: String, private_pin: String, port: int = DEFAULT_PORT, team_size: int = 1) -> bool:
+	if not FirebaseAuth.can_play_multiplayer():
+		status_changed.emit("Sign in with an authorized, unbanned account to host multiplayer!", false)
+		return false
 	disconnect_session()
 	var clean_name: String = r_name.strip_edges().left(32)
 	if clean_name.is_empty():
@@ -164,6 +167,9 @@ func host_room(r_name: String, h_name: String, r_region: String, private_pin: St
 
 
 func join_room(ip: String, port: int = DEFAULT_PORT, private_pin: String = "") -> bool:
+	if not FirebaseAuth.can_play_multiplayer():
+		status_changed.emit("Sign in with an authorized, unbanned account to join multiplayer!", false)
+		return false
 	disconnect_session()
 	var target_ip: String = ip.strip_edges()
 	if target_ip.is_empty():
@@ -359,16 +365,16 @@ func verify_auth_response(peer_id: int, proto: String, client_proof: String, is_
 	var ip: String = _get_peer_ip(peer_id)
 	if is_bot_flag:
 		_ban_ip(ip, "Automated bot client blocked")
-		_kick_peer(peer_id)
+		call_deferred("_kick_peer", peer_id)
 		peer_auth_rejected.emit(peer_id, "Bots are strictly banned in multiplayer rooms.")
 		return false
 	if is_ip_banned(ip):
-		_kick_peer(peer_id)
+		call_deferred("_kick_peer", peer_id)
 		peer_auth_rejected.emit(peer_id, "IP is temporarily banned.")
 		return false
 	if proto != PROTOCOL_VERSION or not _pending_nonces.has(peer_id):
 		_ban_ip(ip, "Invalid protocol / missing challenge")
-		_kick_peer(peer_id)
+		call_deferred("_kick_peer", peer_id)
 		peer_auth_rejected.emit(peer_id, "Invalid handshake.")
 		return false
 
@@ -383,7 +389,7 @@ func verify_auth_response(peer_id: int, proto: String, client_proof: String, is_
 			_ban_ip(ip, "Too many wrong room PIN attempts")
 		else:
 			security_alert.emit("Rejected wrong PIN from %s (%d/%d)" % [ip, fails, MAX_FAILED_PIN_ATTEMPTS])
-		_kick_peer(peer_id)
+		call_deferred("_kick_peer", peer_id)
 		peer_auth_rejected.emit(peer_id, "Wrong private room key (PIN).")
 		return false
 
@@ -414,9 +420,13 @@ func allow_game_packet(sender_id: int) -> bool:
 func sanitize_car_state(xf: Transform3D, vel: Vector3) -> bool:
 	if not xf.origin.is_finite() or not vel.is_finite():
 		return false
-	if absf(xf.origin.x) > 38.0 or xf.origin.y < -6.0 or xf.origin.y > 22.0 or absf(xf.origin.z) > 60.0:
+	var dims: Dictionary = GameSettings.get_field_dimensions()
+	var max_x: float = float(dims.get("width", 64.0)) * 0.5 + 8.0
+	var max_z: float = float(dims.get("length", 96.0)) * 0.5 + float(dims.get("goal_depth", 7.0)) + 8.0
+	var max_y: float = float(dims.get("wall_height", 16.0)) + 8.0
+	if absf(xf.origin.x) > max_x or xf.origin.y < -6.0 or xf.origin.y > max_y or absf(xf.origin.z) > max_z:
 		return false
-	if vel.length() > 62.0:
+	if vel.length() > 65.0:
 		return false
 	return true
 

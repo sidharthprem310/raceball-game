@@ -49,6 +49,9 @@ var _motivate_timer: float = 14.0
 
 
 func _ready() -> void:
+	if FirebaseAuth.is_signed_in and FirebaseAuth.is_banned:
+		get_tree().change_scene_to_file("res://scenes/home_screen.tscn")
+		return
 	time_remaining = match_duration_seconds
 	if car != null:
 		car.owner_slot = "p1"
@@ -169,6 +172,30 @@ func _apply_field_dimensions_to_arena() -> void:
 	_car_spawn_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.95, spawn_z))
 	_opponent_spawn_transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.95, -spawn_z))
 	_ball_spawn_pos = Vector3(0.0, 1.65, 0.0)
+	if _opponent_car != null:
+		_opponent_car.attack_goal_z = _field_half_l
+	_reposition_small_boost_pads()
+
+
+func _reposition_small_boost_pads() -> void:
+	if boost_pads_root == null:
+		return
+	var sx: float = _field_half_w / 32.0
+	var sz: float = _field_half_l / 48.0
+	var small_positions: Array[Vector3] = [
+		Vector3(-12.0 * sx, 0.0, 22.0 * sz),
+		Vector3(12.0 * sx, 0.0, 22.0 * sz),
+		Vector3(-12.0 * sx, 0.0, -22.0 * sz),
+		Vector3(12.0 * sx, 0.0, -22.0 * sz),
+		Vector3(-15.0 * sx, 0.0, 0.0),
+		Vector3(15.0 * sx, 0.0, 0.0),
+		Vector3(0.0, 0.0, 32.0 * sz),
+		Vector3(0.0, 0.0, -32.0 * sz),
+	]
+	for i in range(small_positions.size()):
+		var pad := boost_pads_root.get_node_or_null("SmallPad_%d" % i) as Node3D
+		if pad != null:
+			pad.position = small_positions[i]
 
 
 func _spawn_team_formation_cars() -> void:
@@ -421,6 +448,7 @@ func _rpc_auth_response(proto: String, client_proof: String, is_bot_flag: bool) 
 		if hud != null:
 			hud.show_banner("Verified Player Joined! (Bots Banned)", Color(0.38, 1.0, 0.56), 2.6)
 	else:
+		# Best-effort reject message before ENet peer tears down
 		_rpc_auth_rejected.rpc_id(sender_id, "Authentication failed or wrong room PIN.")
 
 

@@ -13,7 +13,7 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
-const APP_VERSION := "v1.1.2"
+const APP_VERSION := "v1.2.0"
 const SLOT_COUNT := 3
 
 const TEAM_SIZE_OPTIONS: Array[int] = [1, 2, 3, 5, 7]
@@ -308,15 +308,15 @@ func _profile_path(profile_id: String) -> String:
 func _ensure_default_profiles() -> void:
 	_load_all_profiles_from_disk()
 	if not profiles.has("player_1"):
-		# Seed Player 1 with any existing legacy progress so nothing is lost
+		# Neutral default profile — never hardcode a personal developer name!
 		profiles["player_1"] = {
 			"id": "player_1",
-			"name": "Sidharth",
-			"xp": total_xp,
-			"upgrade_points": upgrade_points,
-			"stats": stats.duplicate(true),
-			"unlocked_achievements": unlocked_achievements.duplicate(true),
-			"car_config": car_config.duplicate(true),
+			"name": "Guest",
+			"xp": 0,
+			"upgrade_points": 8,
+			"stats": DEFAULT_STATS.duplicate(true),
+			"unlocked_achievements": {},
+			"car_config": DEFAULT_CAR.duplicate(true),
 		}
 		_save_profile("player_1")
 	if not profiles.has("player_2"):
@@ -334,6 +334,54 @@ func _ensure_default_profiles() -> void:
 		active_profile_p1 = "player_1"
 	if not profiles.has(active_profile_p2):
 		active_profile_p2 = "player_2" if profiles.has("player_2") else active_profile_p1
+
+
+func get_active_display_name() -> String:
+	if FirebaseAuth.is_signed_in:
+		return FirebaseAuth.display_name if not FirebaseAuth.display_name.is_empty() else "Player"
+	if FirebaseAuth.is_guest_mode:
+		return "Guest"
+	return "Not Signed In"
+
+
+func reset_live_to_guest() -> void:
+	total_xp = 0
+	upgrade_points = 8
+	stats = DEFAULT_STATS.duplicate(true)
+	unlocked_achievements = {}
+	car_config = DEFAULT_CAR.duplicate(true)
+	car_config_changed.emit()
+	progress_changed.emit(upgrade_points, total_xp)
+	profiles_changed.emit()
+
+
+func apply_cloud_profile(p: Dictionary) -> void:
+	var cloud_xp: int = maxi(0, int(p.get("xp", 0)))
+	var cloud_pts: int = clampi(int(p.get("upgrade_points", p.get("upgradePoints", 8))), 0, 5000)
+	var cloud_stats: Dictionary = DEFAULT_STATS.duplicate(true)
+	if p.get("stats") is Dictionary:
+		var s_in: Dictionary = p["stats"]
+		for k: String in cloud_stats.keys():
+			if s_in.has(k):
+				cloud_stats[k] = s_in[k]
+	var cloud_ach: Dictionary = {}
+	var ach_raw: Variant = p.get("unlockedAchievements", p.get("unlocked_achievements", {}))
+	if ach_raw is Dictionary:
+		for k: String in (ach_raw as Dictionary).keys():
+			cloud_ach[k] = bool((ach_raw as Dictionary)[k])
+	var cloud_car: Dictionary = DEFAULT_CAR.duplicate(true)
+	var car_raw: Variant = p.get("carConfig", p.get("car_config", {}))
+	if car_raw is Dictionary:
+		cloud_car = FirebaseAuth.deserialize_car_config(car_raw as Dictionary)
+
+	total_xp = cloud_xp
+	upgrade_points = cloud_pts
+	stats = cloud_stats
+	unlocked_achievements = cloud_ach
+	car_config = cloud_car
+	car_config_changed.emit()
+	progress_changed.emit(upgrade_points, total_xp)
+	profiles_changed.emit()
 
 
 func _sync_active_p1_into_live() -> void:
@@ -574,15 +622,20 @@ func _check_achievements_for_profile(pid: String) -> void:
 
 
 func add_xp(amount: int, points_bonus: int = 0) -> void:
+	if FirebaseAuth.is_signed_in and FirebaseAuth.is_banned:
+		return
 	total_xp += amount
 	upgrade_points += points_bonus
 	_commit_live_into_active_p1()
 	progress_changed.emit(upgrade_points, total_xp)
 	profiles_changed.emit()
 	save_all()
+	FirebaseAuth.queue_profile_sync()
 
 
 func record_stat(stat_name: String, delta_amount: float = 1.0, is_max_value: bool = false) -> void:
+	if FirebaseAuth.is_signed_in and FirebaseAuth.is_banned:
+		return
 	if is_max_value:
 		var cur: float = float(stats.get(stat_name, 0.0))
 		if delta_amount > cur:
@@ -593,6 +646,7 @@ func record_stat(stat_name: String, delta_amount: float = 1.0, is_max_value: boo
 	_commit_live_into_active_p1()
 	profiles_changed.emit()
 	save_all()
+	FirebaseAuth.queue_profile_sync()
 
 
 func get_stat_progress_value(stat_name: String) -> float:
@@ -608,7 +662,7 @@ func get_stat_progress_value(stat_name: String) -> float:
 
 func check_achievements() -> void:
 	var changed: bool = false
-	var p1_name: String = get_profile_name(active_profile_p1)
+	var p1_name: String = get_active_display_name()
 	for ach: Dictionary in ACHIEVEMENTS:
 		var aid: String = str(ach["id"])
 		if bool(unlocked_achievements.get(aid, false)):
@@ -654,6 +708,7 @@ func buy_upgrade(key: String) -> bool:
 	car_config_changed.emit()
 	check_achievements()
 	save_all()
+	FirebaseAuth.queue_profile_sync()
 	return true
 
 
@@ -668,6 +723,7 @@ func reset_upgrades() -> void:
 	progress_changed.emit(upgrade_points, total_xp)
 	car_config_changed.emit()
 	save_all()
+	FirebaseAuth.queue_profile_sync()
 
 
 func apply_graphics() -> void:
@@ -700,14 +756,25 @@ func get_profile_friend_code(profile_id: String) -> String:
 
 func get_public_profile_card(profile_id: String = "") -> Dictionary:
 	# PRIVACY GUARANTEE: Exposes ONLY name, level, xp, and friend code.
-	# Achievements, private stats, car tuning, and saves are NEVER shared!
+	# Achievements, private stats, car tuning, email, and saves are NEVER shared!
+	if FirebaseAuth.is_signed_in and profile_id.is_empty():
+		var hc := HashingContext.new()
+		hc.start(HashingContext.HASH_SHA256)
+		hc.update(("RB_CODE:" + FirebaseAuth.uid).to_utf8_buffer())
+		var hx: String = hc.finish().hex_encode().to_upper()
+		return {
+			"code": "RB-%s-%s" % [hx.substr(0, 4), hx.substr(4, 2)],
+			"name": get_active_display_name(),
+			"level": get_level_from_xp(total_xp),
+			"xp": total_xp,
+		}
 	var pid: String = active_profile_p1 if profile_id.is_empty() else profile_id
 	var xp_v: int = total_xp
-	var pname: String = "Player"
+	var pname: String = "Guest"
 	if profiles.has(pid):
 		var p: Dictionary = profiles[pid]
 		xp_v = int(p.get("xp", 0))
-		pname = str(p.get("name", "Player"))
+		pname = str(p.get("name", "Guest"))
 	return {
 		"code": get_profile_friend_code(pid),
 		"name": pname,
@@ -792,27 +859,52 @@ func set_team_colors(a_idx: int, b_idx: int) -> void:
 
 func apply_display() -> void:
 	var mode_idx: int = clampi(int(display.get("window_mode", 0)), 0, 2)
-	if not OS.has_feature("mobile"):
-		match mode_idx:
-			0:
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
-				var res_idx: int = clampi(int(display.get("resolution_idx", 3)), 0, RESOLUTION_PRESETS.size() - 1)
-				var target_sz: Vector2i = RESOLUTION_PRESETS[res_idx]["size"]
-				if target_sz.x > 0 and target_sz.y > 0:
-					DisplayServer.window_set_size(target_sz)
-					var screen_sz: Vector2i = DisplayServer.screen_get_size()
-					DisplayServer.window_set_position(Vector2i(int((screen_sz.x - target_sz.x) * 0.5), int((screen_sz.y - target_sz.y) * 0.5)))
-			1:
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
-			2:
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	var vsync_on: bool = bool(display.get("vsync", true))
 	DisplayServer.window_set_vsync_mode(
 		DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED
 	)
+	if not OS.has_feature("mobile"):
+		var cur_screen: int = DisplayServer.window_get_current_screen()
+		var screen_pos: Vector2i = DisplayServer.screen_get_position(cur_screen)
+		var screen_sz: Vector2i = DisplayServer.screen_get_size(cur_screen)
+		var usable: Rect2i = DisplayServer.screen_get_usable_rect(cur_screen)
+		match mode_idx:
+			0: # Windowed with deferred resize/center so Windows D3D12 never ignores it after fullscreen
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_RESIZE_DISABLED, false)
+				var res_idx: int = clampi(int(display.get("resolution_idx", 3)), 0, RESOLUTION_PRESETS.size() - 1)
+				var target_sz: Vector2i = RESOLUTION_PRESETS[res_idx]["size"]
+				if target_sz.x <= 0 or target_sz.y <= 0:
+					target_sz = Vector2i(int(usable.size.x * 0.88), int(usable.size.y * 0.88))
+				# Clamp to usable display rect so window title bar & buttons never leave the screen
+				target_sz.x = clampi(target_sz.x, 640, maxi(640, usable.size.x))
+				target_sz.y = clampi(target_sz.y, 400, maxi(400, usable.size.y - 32))
+				call_deferred("_apply_windowed_rect", target_sz, usable)
+			1: # True Borderless Fullscreen covering the current monitor
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+				call_deferred("_apply_borderless_rect", screen_pos, screen_sz)
+			2: # Fullscreen
+				DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	settings_changed.emit()
+
+
+func _apply_windowed_rect(target_sz: Vector2i, usable: Rect2i) -> void:
+	if int(display.get("window_mode", 0)) != 0 or OS.has_feature("mobile"):
+		return
+	DisplayServer.window_set_size(target_sz)
+	var px: int = usable.position.x + int((usable.size.x - target_sz.x) * 0.5)
+	var py: int = usable.position.y + int((usable.size.y - target_sz.y) * 0.5)
+	DisplayServer.window_set_position(Vector2i(maxi(px, usable.position.x), maxi(py, usable.position.y)))
+
+
+func _apply_borderless_rect(screen_pos: Vector2i, screen_sz: Vector2i) -> void:
+	if int(display.get("window_mode", 0)) != 1 or OS.has_feature("mobile"):
+		return
+	DisplayServer.window_set_position(screen_pos)
+	DisplayServer.window_set_size(screen_sz)
 
 
 func apply_audio() -> void:

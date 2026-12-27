@@ -322,7 +322,10 @@ func _apply_underglow(enabled: bool, color: Color) -> void:
 		_underglow_mesh.visible = enabled
 		_underglow_mat.albedo_color = color
 	if _underglow_light != null:
-		_underglow_light.visible = enabled
+		var q: int = int(GameSettings.graphics.get("quality", 1))
+		# Optimize 5v5 / 7v7 FPS: skip extra OmniLight3D on low quality or non-player cars on medium
+		var allow_light: bool = enabled and (q >= 2 or (q == 1 and use_player_config))
+		_underglow_light.visible = allow_light
 		_underglow_light.light_color = color
 
 
