@@ -261,6 +261,9 @@ func apply_car_config() -> void:
 		var glow_on: bool = bool(cfg.get("underglow_enabled", true))
 		var glow_col: Color = cfg.get("underglow_color", Color(0.20, 0.78, 1.0))
 		var spoiler_style: int = int(cfg.get("spoiler_style", 1))
+		var body_style: int = int(cfg.get("body_style", 0))
+		var decal_style: int = int(cfg.get("decal_style", 0))
+		var boost_trail_idx: int = int(cfg.get("boost_trail", 0))
 		eff_wheel_scale = clampf(float(cfg.get("wheel_scale", 1.0)), 0.85, 1.25)
 
 		_body_mat.albedo_color = body_col
@@ -268,6 +271,8 @@ func apply_car_config() -> void:
 		_rim_mat.albedo_color = rim_col
 		_apply_underglow(glow_on, glow_col)
 		_apply_spoiler(spoiler_style)
+		_apply_body_and_decal(body_style, decal_style)
+		_apply_boost_trail(boost_trail_idx)
 
 		# Dynamic tuning + upgrades
 		var upg_eng: int = int(cfg.get("upg_engine", 1)) - 1
@@ -327,6 +332,55 @@ func _apply_underglow(enabled: bool, color: Color) -> void:
 		var allow_light: bool = enabled and (q >= 2 or (q == 1 and use_player_config))
 		_underglow_light.visible = allow_light
 		_underglow_light.light_color = color
+
+
+func _apply_body_and_decal(body_style: int, decal_style: int) -> void:
+	if chassis_mesh != null:
+		match clampi(body_style, 0, 3):
+			0: # Sports
+				chassis_mesh.scale = Vector3(1.0, 1.0, 1.0)
+			1: # Muscle GT (wider, slightly longer)
+				chassis_mesh.scale = Vector3(1.08, 1.06, 1.08)
+			2: # Hypercar (sleek, low, wide)
+				chassis_mesh.scale = Vector3(1.12, 0.84, 1.06)
+			3: # Power Truck (tall, boxy)
+				chassis_mesh.scale = Vector3(1.14, 1.28, 1.10)
+	if hood_mesh != null:
+		hood_mesh.visible = (decal_style != 0)
+		match clampi(decal_style, 0, 3):
+			1: # Racing Stripes
+				hood_mesh.scale = Vector3(0.45, 1.0, 1.15)
+				_accent_mat.emission_enabled = false
+			2: # Flame Hood
+				hood_mesh.scale = Vector3(0.95, 1.0, 0.85)
+				_accent_mat.emission_enabled = true
+				_accent_mat.emission = Color(1.0, 0.38, 0.08)
+				_accent_mat.emission_energy_multiplier = 0.65
+			3: # Cyber Lines
+				hood_mesh.scale = Vector3(1.02, 1.0, 0.55)
+				_accent_mat.emission_enabled = true
+				_accent_mat.emission = Color(0.18, 0.92, 1.0)
+				_accent_mat.emission_energy_multiplier = 1.1
+			_:
+				_accent_mat.emission_enabled = false
+
+
+func _apply_boost_trail(trail_idx: int) -> void:
+	var colors: Array[Color] = [
+		Color(1.0, 0.52, 0.12), # Plasma Orange
+		Color(0.22, 0.78, 1.0), # Blue Ion
+		Color(0.18, 0.95, 0.45), # Emerald Nitro
+		Color(1.0, 0.86, 0.18), # Solar Gold
+		Color(0.96, 0.24, 0.88), # Cyber Magenta
+	]
+	var tc: Color = colors[clampi(trail_idx, 0, colors.size() - 1)]
+	if boost_particles != null:
+		boost_particles.color = tc
+	if thruster_glow != null:
+		var tmat := thruster_glow.material_override as StandardMaterial3D
+		if tmat != null:
+			tmat.emission = tc
+			tmat.albedo_color = tc
 
 
 func _apply_spoiler(style: int) -> void:

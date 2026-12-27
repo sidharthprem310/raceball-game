@@ -65,6 +65,9 @@ var _ach_container: VBoxContainer
 var _garage_points_label: Label
 var _garage_upgrade_labels: Dictionary = {}
 var _garage_upgrade_btns: Dictionary = {}
+var _leaderboard_box: VBoxContainer
+var _tournament_box: VBoxContainer
+var _cloud_rooms_box: VBoxContainer
 
 var _room_name_input: LineEdit
 var _host_name_input: LineEdit
@@ -151,6 +154,8 @@ func _ready() -> void:
 		_show_toast(msg)
 	)
 	FirebaseAuth.appeals_loaded.connect(_on_my_appeals_loaded)
+	FirebaseAuth.leaderboard_loaded.connect(_on_leaderboard_loaded)
+	FirebaseAuth.cloud_rooms_loaded.connect(_on_cloud_rooms_loaded)
 
 	GameSettings.settings_changed.connect(_apply_preview_graphics)
 	GameSettings.progress_changed.connect(func(_p: int, _x: int) -> void: _refresh_progress())
@@ -446,6 +451,8 @@ func _build_ui() -> void:
 		["play", "Play"],
 		["auth", "Account / Sign In"],
 		["online", "Play Online / Rooms"],
+		["tournament", "Tournament Cup"],
+		["leaderboard", "Leaderboards"],
 		["profiles", "Player Profiles"],
 		["garage", "Car & Upgrades"],
 		["saves", "Save / Load Progress"],
@@ -543,6 +550,8 @@ func _build_ui() -> void:
 	_pages["play"] = _build_play_page()
 	_pages["auth"] = _build_auth_page()
 	_pages["online"] = _build_online_page()
+	_pages["tournament"] = _build_tournament_page()
+	_pages["leaderboard"] = _build_leaderboard_page()
 	_pages["profiles"] = _build_profiles_page()
 	_pages["garage"] = _build_garage_page()
 	_pages["saves"] = _build_saves_page()
@@ -553,6 +562,10 @@ func _build_ui() -> void:
 	_pages["terms"] = _build_terms_page()
 	_admin_panel = AdminPanel.new()
 	_admin_panel.toast_requested.connect(_show_toast)
+	_admin_panel.spectate_requested.connect(func(_uid: String, pname: String) -> void:
+		_show_toast("Entering Invisible Spectator watching %s..." % pname)
+		_launch_arena("vs_ai", GameSettings.ai_difficulty, false)
+	)
 	_pages["admin"] = _admin_panel
 
 	for k: String in _pages.keys():
@@ -702,6 +715,11 @@ func _show_page(id: String) -> void:
 	elif id == "admin":
 		if _admin_panel != null:
 			_admin_panel.refresh_all()
+	elif id == "leaderboard":
+		if _leaderboard_box != null:
+			FirebaseAuth.fetch_leaderboard()
+	elif id == "tournament":
+		_refresh_tournament_ui()
 	elif id == "online":
 		if _host_name_input != null and FirebaseAuth.is_signed_in:
 			_host_name_input.text = GameSettings.get_active_display_name()
@@ -709,6 +727,7 @@ func _show_page(id: String) -> void:
 			_network.start_discovery()
 		_refresh_discovered_rooms()
 		_refresh_shield_status()
+		FirebaseAuth.fetch_cloud_rooms("All Regions")
 	elif _network != null:
 		_network.stop_discovery()
 
@@ -1255,6 +1274,33 @@ func _build_play_page() -> Control:
 	row2.add_child(btn_saves)
 	vb.add_child(row2)
 
+	var theme_row := HBoxContainer.new()
+	theme_row.add_theme_constant_override("separation", 10)
+	var th_lbl := Label.new()
+	th_lbl.text = "Stadium Theme:"
+	theme_row.add_child(th_lbl)
+	var th_opt := OptionButton.new()
+	th_opt.focus_mode = Control.FOCUS_NONE
+	th_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for tname: String in GameSettings.STADIUM_THEMES:
+		th_opt.add_item(tname)
+	th_opt.selected = GameSettings.stadium_theme
+	th_opt.item_selected.connect(func(idx: int) -> void:
+		GameSettings.stadium_theme = idx
+		GameSettings.save_all()
+		_show_toast("Stadium set to %s!" % GameSettings.STADIUM_THEMES[idx])
+	)
+	theme_row.add_child(th_opt)
+	var btn_watch := _make_btn("Spectate AI", false)
+	btn_watch.pressed.connect(func() -> void:
+		GameSettings.spectate_mode = true
+		GameSettings.spectate_invisible = false
+		GameSettings.spectate_target_name = "AI Match"
+		_launch_arena("vs_ai", 2, false)
+	)
+	theme_row.add_child(btn_watch)
+	vb.add_child(theme_row)
+
 	vb.add_child(HSeparator.new())
 	var stats_card := PanelContainer.new()
 	stats_card.add_theme_stylebox_override("panel", _style_card)
@@ -1431,7 +1477,18 @@ func _build_online_page() -> Control:
 		var p: int = int(_port_input.text) if _port_input.text.is_valid_int() else NetworkManager.DEFAULT_PORT
 		var selected_reg: String = _region_host_opt.get_item_text(_region_host_opt.selected)
 		if _network.host_room(_room_name_input.text, _host_name_input.text, selected_reg, _room_pin_input.text, p, GameSettings.mp_team_size):
-			_show_toast("PvP %dv%d Room hosted! Bots banned, PIN protected: %s" % [GameSettings.mp_team_size, GameSettings.mp_team_size, "YES" if _network.is_private_room else "NO"])
+			var rid: String = "rm_%s" % FirebaseAuth.uid.left(12) if FirebaseAuth.is_signed_in else "rm_local"
+			FirebaseAuth.publish_cloud_room(rid, {
+				"name": _room_name_input.text,
+				"region": selected_reg,
+				"ip": _network.get_local_ip(),
+				"port": p,
+				"private": _network.is_private_room,
+				"team_size": GameSettings.mp_team_size,
+				"players": 1,
+				"max_players": GameSettings.mp_team_size * 2,
+			})
+			_show_toast("PvP %dv%d Room hosted & listed! PIN protected: %s" % [GameSettings.mp_team_size, GameSettings.mp_team_size, "YES" if _network.is_private_room else "NO"])
 	)
 	var btn_close := _make_btn("Close Room", false)
 	btn_close.pressed.connect(func() -> void:
@@ -1487,6 +1544,15 @@ func _build_online_page() -> Control:
 	_rooms_list_box = VBoxContainer.new()
 	_rooms_list_box.add_theme_constant_override("separation", 6)
 	dv.add_child(_rooms_list_box)
+
+	var cr_lbl := Label.new()
+	cr_lbl.text = "Global Cloud Room Directory (Cross-Internet Listing):"
+	cr_lbl.add_theme_font_size_override("font_size", 13)
+	cr_lbl.modulate = Color(0.45, 0.90, 1.0)
+	dv.add_child(cr_lbl)
+	_cloud_rooms_box = VBoxContainer.new()
+	_cloud_rooms_box.add_theme_constant_override("separation", 4)
+	dv.add_child(_cloud_rooms_box)
 
 	# Manual direct IP + Port + Optional PIN fallback
 	var ip_row := HBoxContainer.new()
@@ -2060,8 +2126,160 @@ func _build_garage_page() -> Control:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.modulate = Color(0.75, 0.85, 0.96)
 	vb.add_child(note)
+
+	vb.add_child(HSeparator.new())
+	var cos_hdr := Label.new()
+	cos_hdr.text = "Cosmetics (Body Style, Decals, Goal Explosions & Boost Trails)"
+	cos_hdr.add_theme_font_size_override("font_size", 17)
+	cos_hdr.modulate = Color(0.48, 0.90, 1.0)
+	vb.add_child(cos_hdr)
+	var cos_defs: Array[Array] = [
+		["body_style", "Car Body:", GameSettings.CAR_BODY_STYLES],
+		["decal_style", "Hood Decal:", GameSettings.CAR_DECALS],
+		["goal_explosion", "Goal Explosion:", GameSettings.GOAL_EXPLOSIONS],
+		["boost_trail", "Boost Trail:", GameSettings.BOOST_TRAILS],
+	]
+	for cd: Array in cos_defs:
+		var ckey: String = str(cd[0])
+		var row_c := HBoxContainer.new()
+		row_c.add_theme_constant_override("separation", 10)
+		var cl := Label.new()
+		cl.text = str(cd[1])
+		cl.custom_minimum_size = Vector2(150, 0)
+		row_c.add_child(cl)
+		var opt := OptionButton.new()
+		opt.focus_mode = Control.FOCUS_NONE
+		opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for item_s: String in (cd[2] as Array):
+			opt.add_item(item_s)
+		opt.selected = clampi(int(GameSettings.car_config.get(ckey, 0)), 0, (cd[2] as Array).size() - 1)
+		opt.item_selected.connect(func(idx: int) -> void:
+			GameSettings.car_config[ckey] = idx
+			GameSettings.car_config_changed.emit()
+			GameSettings.save_all()
+			FirebaseAuth.queue_profile_sync()
+		)
+		row_c.add_child(opt)
+		vb.add_child(row_c)
+
 	_refresh_garage_upgrades()
 	return vb
+
+
+func _build_leaderboard_page() -> Control:
+	var vb := _make_page_header("Global Leaderboards & Rank Tiers")
+	var my_rank: Dictionary = GameSettings.get_rank_tier(GameSettings.total_xp)
+	var hdr := Label.new()
+	hdr.text = "Your Rank: %s  (%d XP  ·  Lv.%d)  —  Bronze → Silver → Gold → Platinum → Diamond → Champion" % [str(my_rank["name"]), GameSettings.total_xp, GameSettings.get_level_from_xp(GameSettings.total_xp)]
+	hdr.modulate = my_rank["color"] as Color
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(hdr)
+	var ref_btn := _make_btn("Refresh Global Rankings", true)
+	ref_btn.pressed.connect(func() -> void: FirebaseAuth.fetch_leaderboard())
+	vb.add_child(ref_btn)
+	_leaderboard_box = VBoxContainer.new()
+	_leaderboard_box.add_theme_constant_override("separation", 6)
+	vb.add_child(_leaderboard_box)
+	return vb
+
+
+func _on_leaderboard_loaded(entries: Array[Dictionary]) -> void:
+	if _leaderboard_box == null:
+		return
+	for c: Node in _leaderboard_box.get_children():
+		_leaderboard_box.remove_child(c)
+		c.queue_free()
+	if entries.is_empty():
+		var empty := Label.new()
+		empty.text = "Sign in to load the live global leaderboard."
+		empty.modulate = Color(0.76, 0.84, 0.94)
+		_leaderboard_box.add_child(empty)
+		return
+	var rank_n: int = 0
+	for e: Dictionary in entries:
+		rank_n += 1
+		var xp_v: int = int(e.get("xp", 0))
+		var tier: Dictionary = GameSettings.get_rank_tier(xp_v)
+		var lbl := Label.new()
+		lbl.text = "#%d   %s   [%s]   —   Lv.%d  |  %d XP" % [rank_n, str(e.get("displayName", "Player")), str(tier["name"]), int(e.get("level", 1)), xp_v]
+		lbl.modulate = tier["color"] as Color
+		_leaderboard_box.add_child(lbl)
+
+
+func _on_cloud_rooms_loaded(rooms: Array[Dictionary]) -> void:
+	if _cloud_rooms_box == null:
+		return
+	for c: Node in _cloud_rooms_box.get_children():
+		_cloud_rooms_box.remove_child(c)
+		c.queue_free()
+	if rooms.is_empty():
+		var empty := Label.new()
+		empty.text = "No active global rooms listed yet."
+		empty.add_theme_font_size_override("font_size", 12)
+		empty.modulate = Color(0.68, 0.76, 0.88)
+		_cloud_rooms_box.add_child(empty)
+		return
+	for r: Dictionary in rooms:
+		var r_row := HBoxContainer.new()
+		r_row.add_theme_constant_override("separation", 8)
+		var lbl := Label.new()
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.text = "[%s] %s (%dv%d) — Host: %s | %s" % ["PRIV" if bool(r.get("isPrivate", false)) else "PUB", str(r.get("name", "Room")), int(r.get("teamSize", 1)), int(r.get("teamSize", 1)), str(r.get("hostName", "Host")), str(r.get("region", "Asia"))]
+		r_row.add_child(lbl)
+		var rip: String = str(r.get("ip", ""))
+		var rport: int = int(r.get("port", NetworkManager.DEFAULT_PORT))
+		var b_join := _make_btn("Join", true)
+		b_join.pressed.connect(func() -> void:
+			_network.join_room(rip, rport, "")
+		)
+		r_row.add_child(b_join)
+		_cloud_rooms_box.add_child(r_row)
+
+
+func _build_tournament_page() -> Control:
+	var vb := _make_page_header("Tournament Cup — 8-Team Knockout Bracket")
+	_tournament_box = VBoxContainer.new()
+	_tournament_box.add_theme_constant_override("separation", 10)
+	vb.add_child(_tournament_box)
+	_refresh_tournament_ui()
+	return vb
+
+
+func _refresh_tournament_ui() -> void:
+	if _tournament_box == null:
+		return
+	for c: Node in _tournament_box.get_children():
+		_tournament_box.remove_child(c)
+		c.queue_free()
+	var tr := Label.new()
+	tr.text = "Cup Trophies Won: %d  🏆" % GameSettings.tournament_trophies
+	tr.add_theme_font_size_override("font_size", 18)
+	tr.modulate = Color(1.0, 0.84, 0.24)
+	_tournament_box.add_child(tr)
+	if not GameSettings.tournament_active:
+		var info := Label.new()
+		info.text = "Win 3 knockout rounds (Quarter-Final → Semi-Final → Grand Final) to claim the RaceBall Cup (+500 XP, +5 Upgrade Pts)!"
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_tournament_box.add_child(info)
+		var start_btn := _make_btn("Start New 8-Team Cup", true)
+		start_btn.pressed.connect(func() -> void:
+			GameSettings.start_new_tournament()
+			_refresh_tournament_ui()
+		)
+		_tournament_box.add_child(start_btn)
+	else:
+		var rname: String = "Quarter-Final" if GameSettings.tournament_round == 0 else ("Semi-Final" if GameSettings.tournament_round == 1 else "Grand Final")
+		var round_lbl := Label.new()
+		round_lbl.text = "Current Round: %s   (Difficulty: %s)" % [rname, "Easy" if GameSettings.tournament_round == 0 else ("Normal" if GameSettings.tournament_round == 1 else "Pro")]
+		round_lbl.modulate = Color(0.45, 0.90, 1.0)
+		_tournament_box.add_child(round_lbl)
+		var play_btn := _make_btn("Play %s Match" % rname, true)
+		play_btn.pressed.connect(func() -> void:
+			GameSettings.spectate_mode = false
+			_launch_arena("vs_ai", clampi(GameSettings.tournament_round, 0, 2), false)
+		)
+		_tournament_box.add_child(play_btn)
 
 
 func _refresh_garage_upgrades() -> void:

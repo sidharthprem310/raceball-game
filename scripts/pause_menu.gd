@@ -397,6 +397,8 @@ func _build_main_page() -> Control:
 	btn_home.modulate = Color(1.0, 0.85, 0.55)
 	btn_home.pressed.connect(func() -> void:
 		GameSettings.save_all()
+		GameSettings.spectate_mode = false
+		GameSettings.spectate_invisible = false
 		if _network != null:
 			_network.disconnect_session()
 		get_tree().paused = false

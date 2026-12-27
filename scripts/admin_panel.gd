@@ -8,6 +8,7 @@ extends VBoxContainer
 ## - Review player Ban Appeals ("Request Admin to Revoke Ban"), add note, Approve & Unban or Reject
 
 signal toast_requested(msg: String)
+signal spectate_requested(target_uid: String, target_name: String)
 
 var _tab_players_btn: Button
 var _tab_appeals_btn: Button
@@ -317,6 +318,17 @@ func _render_players() -> void:
 				_ban_dialog.popup_centered()
 			)
 			actions.add_child(btn_ban)
+		if p_uid != FirebaseAuth.uid:
+			var btn_spec := _make_btn("Spectate (Invisible)", _style_btn)
+			btn_spec.modulate = Color(0.50, 0.90, 1.0)
+			btn_spec.pressed.connect(func() -> void:
+				GameSettings.spectate_mode = true
+				GameSettings.spectate_invisible = true
+				GameSettings.spectate_target_uid = p_uid
+				GameSettings.spectate_target_name = pname
+				spectate_requested.emit(p_uid, pname)
+			)
+			actions.add_child(btn_spec)
 		vb.add_child(actions)
 		_players_list.add_child(card)
 

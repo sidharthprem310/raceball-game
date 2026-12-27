@@ -34,6 +34,19 @@ var _tutorial_overlay: TutorialOverlay
 var _crowd: CrowdManager
 var _supersonic_recorded: bool = false
 var _motivate_timer: float = 14.0
+var _rain_particles: CPUParticles3D
+var _replay_buffer: Array[Dictionary] = [] # Last 6s at ~20 Hz
+var _replay_record_accum: float = 0.0
+var _is_replaying: bool = false
+var _replay_cursor: float = 0.0
+var _replay_frames: Array[Dictionary] = []
+var _spectate_cars: Array[ArcadeCar] = []
+var _spectate_idx: int = 0
+var _spectate_bar: Label
+var _quick_chat_label: Label
+var _quick_chat_timer: float = 0.0
+var _chat_bar: HBoxContainer
+var _chat_input: LineEdit
 
 @onready var pitch_node: PitchBuilder = $Pitch
 @onready var world_env: WorldEnvironment = $WorldEnvironment
@@ -122,11 +135,184 @@ func _ready() -> void:
 
 	_apply_field_dimensions_to_arena()
 	_spawn_team_formation_cars()
+	_apply_stadium_theme()
+	_setup_spectator_and_chat_hud()
+	_setup_invisible_spectator_if_active()
 	GameSettings.match_goals_blue = 0
 	GameSettings.match_goals_orange = 0
 	GameSettings.settings_changed.connect(_apply_scene_graphics)
+	GameSettings.settings_changed.connect(_apply_stadium_theme)
 	GameSettings.team_colors_changed.connect(_on_team_colors_changed)
 	_apply_scene_graphics()
+
+
+func _apply_stadium_theme() -> void:
+	var theme_idx: int = clampi(GameSettings.stadium_theme, 0, GameSettings.STADIUM_THEMES.size() - 1)
+	if world_env != null and world_env.environment != null:
+		var env: Environment = world_env.environment
+		var psm: ProceduralSkyMaterial = null
+		if env.sky != null and env.sky.sky_material is ProceduralSkyMaterial:
+			psm = env.sky.sky_material as ProceduralSkyMaterial
+		env.fog_enabled = (theme_idx == 3 or theme_idx == 5)
+		match theme_idx:
+			0: # Night Stadium
+				if psm != null:
+					psm.sky_top_color = Color(0.05, 0.11, 0.24)
+					psm.sky_horizon_color = Color(0.24, 0.34, 0.52)
+				env.ambient_light_energy = 0.78
+				if dir_light != null: dir_light.light_color = Color(0.95, 0.97, 1.0); dir_light.light_energy = 1.4
+			1: # Sunny Day
+				if psm != null:
+					psm.sky_top_color = Color(0.18, 0.52, 0.94)
+					psm.sky_horizon_color = Color(0.76, 0.88, 1.0)
+				env.ambient_light_energy = 1.15
+				if dir_light != null: dir_light.light_color = Color(1.0, 0.98, 0.90); dir_light.light_energy = 2.0
+			2: # Golden Sunset
+				if psm != null:
+					psm.sky_top_color = Color(0.22, 0.16, 0.42)
+					psm.sky_horizon_color = Color(1.0, 0.48, 0.22)
+				env.ambient_light_energy = 0.92
+				if dir_light != null: dir_light.light_color = Color(1.0, 0.72, 0.44); dir_light.light_energy = 1.65
+			3: # Night Rain
+				if psm != null:
+					psm.sky_top_color = Color(0.04, 0.07, 0.14)
+					psm.sky_horizon_color = Color(0.16, 0.22, 0.34)
+				env.ambient_light_energy = 0.65
+				env.fog_light_color = Color(0.18, 0.24, 0.34)
+				env.fog_density = 0.0045
+				if dir_light != null: dir_light.light_color = Color(0.76, 0.86, 1.0); dir_light.light_energy = 1.15
+			4: # Neon Cyber Arena
+				if psm != null:
+					psm.sky_top_color = Color(0.06, 0.02, 0.16)
+					psm.sky_horizon_color = Color(0.46, 0.08, 0.64)
+				env.ambient_light_energy = 0.85
+				if dir_light != null: dir_light.light_color = Color(0.84, 0.60, 1.0); dir_light.light_energy = 1.35
+			5: # Desert Dome
+				if psm != null:
+					psm.sky_top_color = Color(0.42, 0.56, 0.82)
+					psm.sky_horizon_color = Color(0.95, 0.78, 0.52)
+				env.ambient_light_energy = 1.08
+				env.fog_light_color = Color(0.92, 0.76, 0.54)
+				env.fog_density = 0.003
+				if dir_light != null: dir_light.light_color = Color(1.0, 0.88, 0.66); dir_light.light_energy = 1.85
+
+	# Toggle rain particles for Night Rain theme
+	if theme_idx == 3:
+		if _rain_particles == null:
+			_rain_particles = CPUParticles3D.new()
+			_rain_particles.position = Vector3(0.0, 22.0, 0.0)
+			_rain_particles.amount = 220
+			_rain_particles.lifetime = 0.95
+			var rm := BoxMesh.new()
+			rm.size = Vector3(0.05, 1.35, 0.05)
+			_rain_particles.mesh = rm
+			var rmat := StandardMaterial3D.new()
+			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			rmat.albedo_color = Color(0.66, 0.82, 1.0, 0.52)
+			rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_rain_particles.material_override = rmat
+			_rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+			_rain_particles.emission_box_extents = Vector3(_field_half_w, 1.0, _field_half_l)
+			_rain_particles.direction = Vector3(0.0, -1.0, 0.0)
+			_rain_particles.initial_velocity_min = 34.0
+			_rain_particles.initial_velocity_max = 42.0
+			_rain_particles.gravity = Vector3.ZERO
+			add_child(_rain_particles)
+		_rain_particles.emitting = true
+	elif _rain_particles != null:
+		_rain_particles.emitting = false
+
+
+func _setup_spectator_and_chat_hud() -> void:
+	if hud == null:
+		return
+	_quick_chat_label = Label.new()
+	_quick_chat_label.visible = false
+	_quick_chat_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_quick_chat_label.offset_top = 108.0
+	_quick_chat_label.offset_bottom = 140.0
+	_quick_chat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_quick_chat_label.add_theme_font_size_override("font_size", 18)
+	_quick_chat_label.modulate = Color(0.48, 0.92, 1.0)
+	hud.add_child(_quick_chat_label)
+
+	# Filtered text chat bar (press Enter or T to open)
+	_chat_bar = HBoxContainer.new()
+	_chat_bar.visible = false
+	_chat_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_chat_bar.offset_left = 18.0
+	_chat_bar.offset_right = 360.0
+	_chat_bar.offset_top = -62.0
+	_chat_bar.offset_bottom = -20.0
+	_chat_input = LineEdit.new()
+	_chat_input.placeholder_text = "Team chat (filtered)... Enter to send"
+	_chat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chat_input.text_submitted.connect(func(raw: String) -> void:
+		var clean: String = GameSettings.filter_chat_message(raw)
+		if not clean.is_empty():
+			_show_quick_chat("%s: %s" % [GameSettings.get_active_display_name(), clean])
+		_chat_input.text = ""
+		_chat_bar.visible = false
+		_chat_input.release_focus()
+	)
+	_chat_bar.add_child(_chat_input)
+	hud.add_child(_chat_bar)
+
+	# Admin-only Invisible Spectator bar
+	_spectate_bar = Label.new()
+	_spectate_bar.visible = false
+	_spectate_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_spectate_bar.offset_top = 14.0
+	_spectate_bar.offset_bottom = 44.0
+	_spectate_bar.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spectate_bar.add_theme_font_size_override("font_size", 15)
+	_spectate_bar.modulate = Color(1.0, 0.84, 0.28)
+	hud.add_child(_spectate_bar)
+
+
+func _setup_invisible_spectator_if_active() -> void:
+	if not GameSettings.spectate_mode:
+		return
+	var is_invis_admin: bool = GameSettings.spectate_invisible and FirebaseAuth.is_admin
+	_spectate_cars.clear()
+	if _opponent_car != null and _opponent_car.visible:
+		_spectate_cars.append(_opponent_car)
+	for ec: ArcadeCar in _extra_cars:
+		if is_instance_valid(ec):
+			_spectate_cars.append(ec)
+	if is_invis_admin and car != null:
+		# Completely invisible & non-colliding admin observer (zero broadcast, zero XP/stats)
+		car.visible = false
+		car.input_enabled = false
+		car.collision_layer = 0
+		car.collision_mask = 0
+		car.freeze = true
+		car.set_physics_process(false)
+	elif car != null:
+		_spectate_cars.push_front(car)
+	if _spectate_cars.is_empty():
+		return
+	_spectate_idx = 0
+	if camera_pivot != null:
+		camera_pivot.set_target_car(_spectate_cars[_spectate_idx])
+	_update_spectate_banner()
+
+
+func _update_spectate_banner() -> void:
+	if _spectate_bar == null:
+		return
+	var mode_tag: String = "INVISIBLE ADMIN SPECTATOR" if (GameSettings.spectate_invisible and FirebaseAuth.is_admin) else "SPECTATOR MODE"
+	var tgt: String = GameSettings.spectate_target_name if not GameSettings.spectate_target_name.is_empty() else ("Car #%d" % (_spectate_idx + 1))
+	_spectate_bar.text = "%s  —  Watching: %s   [Tab: Switch Player  |  Esc: Exit]" % [mode_tag, tgt]
+	_spectate_bar.visible = GameSettings.spectate_mode
+
+
+func _show_quick_chat(msg: String) -> void:
+	if _quick_chat_label == null:
+		return
+	_quick_chat_label.text = msg
+	_quick_chat_label.visible = true
+	_quick_chat_timer = 3.2
 
 
 func _on_team_colors_changed() -> void:
@@ -376,6 +562,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			reset_kickoff()
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: Key = (event as InputEventKey).keycode
+		if GameSettings.spectate_mode and kc == KEY_TAB and not _spectate_cars.is_empty():
+			_spectate_idx = (_spectate_idx + 1) % _spectate_cars.size()
+			if camera_pivot != null:
+				camera_pivot.set_target_car(_spectate_cars[_spectate_idx])
+			_update_spectate_banner()
+			return
+		if _is_replaying and (kc == KEY_SPACE or kc == KEY_ENTER):
+			_end_goal_replay()
+			return
+		if kc == KEY_G:
+			var qmsg: String = GameSettings.QUICK_CHATS[randi() % GameSettings.QUICK_CHATS.size()]
+			_show_quick_chat("%s: %s" % [GameSettings.get_active_display_name(), qmsg])
+			return
+		if kc == KEY_Y and _chat_bar != null:
+			_chat_bar.visible = not _chat_bar.visible
+			if _chat_bar.visible and _chat_input != null:
+				_chat_input.grab_focus()
+			return
 		if kc == KEY_1 or kc == KEY_2 or kc == KEY_3:
 			GameSettings.mp_player_role = 0 if kc == KEY_1 else (1 if kc == KEY_2 else 2)
 			GameSettings.save_all()
@@ -395,22 +599,30 @@ func _physics_process(delta: float) -> void:
 	if _opponent_car != null and _opponent_car.visible and _opponent_car.global_position.y < -5.0:
 		_opponent_car.reset_car(_opponent_spawn_transform)
 
-	# LAN state sync at ~20 Hz (strictly ONLY for authenticated human peer; bots banned)
-	if _network != null and _network.is_active() and _network.authenticated_peer_id != 0:
-		_sync_timer += delta
-		if _sync_timer >= 0.05:
-			_sync_timer = 0.0
-			if _network.is_hosting:
-				_rpc_sync_world.rpc_id(
-					_network.authenticated_peer_id,
-					car.global_transform,
-					car.linear_velocity,
-					ball.global_transform,
-					ball.linear_velocity,
-					ball.angular_velocity
-				)
-			elif _network.is_client and _opponent_car != null:
-				_rpc_sync_client_car.rpc_id(1, _opponent_car.global_transform, _opponent_car.linear_velocity)
+	# LAN state sync at ~20 Hz (strictly skipped for invisible admin spectators!)
+	if not (GameSettings.spectate_mode and GameSettings.spectate_invisible and FirebaseAuth.is_admin):
+		if _network != null and _network.is_active() and _network.authenticated_peer_id != 0:
+			_sync_timer += delta
+			if _sync_timer >= 0.05:
+				_sync_timer = 0.0
+				if _network.is_hosting:
+					var slots_data: Dictionary = {}
+					if car != null:
+						slots_data["host"] = [car.global_transform, car.linear_velocity]
+					for pid_key: Variant in NetworkManager.s_authenticated_peers.keys():
+						if _opponent_car != null:
+							slots_data[str(pid_key)] = [_opponent_car.global_transform, _opponent_car.linear_velocity]
+					_rpc_sync_world.rpc_id(
+						_network.authenticated_peer_id,
+						car.global_transform,
+						car.linear_velocity,
+						ball.global_transform,
+						ball.linear_velocity,
+						ball.angular_velocity
+					)
+					_rpc_sync_slots.rpc_id(_network.authenticated_peer_id, slots_data)
+				elif _network.is_client and _opponent_car != null:
+					_rpc_sync_client_car.rpc_id(1, _opponent_car.global_transform, _opponent_car.linear_velocity)
 
 
 # --- Anti-Bot Challenge-Response Handshake (SHA-256, never sends raw PIN) ---
@@ -532,6 +744,18 @@ func _rpc_sync_client_car(c_xf: Transform3D, c_vel: Vector3) -> void:
 		_opponent_car.linear_velocity = c_vel
 
 
+@rpc("authority", "unreliable")
+func _rpc_sync_slots(slots_data: Dictionary) -> void:
+	if _network == null or not _network.is_client or multiplayer.get_remote_sender_id() != 1:
+		return
+	if slots_data.has("host") and slots_data["host"] is Array:
+		var h_arr: Array = slots_data["host"]
+		if h_arr.size() >= 2 and h_arr[0] is Transform3D and h_arr[1] is Vector3:
+			if _network.sanitize_car_state(h_arr[0], h_arr[1]) and car != null:
+				car.global_transform = h_arr[0]
+				car.linear_velocity = h_arr[1]
+
+
 @rpc("authority", "reliable")
 func _rpc_sync_score(blue: int, orange: int, text: String, col: Color) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
@@ -547,6 +771,39 @@ func _process(delta: float) -> void:
 	if _sound != null and car != null:
 		var paused: bool = get_tree().paused
 		_sound.update_car_audio(car.linear_velocity.length() / 32.0, car.is_boosting, paused)
+
+	if _quick_chat_timer > 0.0:
+		_quick_chat_timer -= delta
+		if _quick_chat_timer <= 0.0 and _quick_chat_label != null:
+			_quick_chat_label.visible = false
+
+	if _is_replaying:
+		_replay_cursor += delta * 9.0 # Slow-mo playback (~0.45x of 20 Hz)
+		var f_idx: int = int(floorf(_replay_cursor))
+		if f_idx >= _replay_frames.size():
+			_end_goal_replay()
+			return
+		var fr: Dictionary = _replay_frames[f_idx]
+		if ball != null and fr.has("ball"):
+			ball.global_transform = fr["ball"]
+		if car != null and fr.has("car"):
+			car.global_transform = fr["car"]
+		if _opponent_car != null and fr.has("opp"):
+			_opponent_car.global_transform = fr["opp"]
+		return
+
+	# Record last 6s at 20 Hz for instant slow-mo goal replay
+	if not is_goal_pause and not is_match_over and not get_tree().paused:
+		_replay_record_accum += delta
+		if _replay_record_accum >= 0.05:
+			_replay_record_accum = 0.0
+			var snap: Dictionary = {}
+			if ball != null: snap["ball"] = ball.global_transform
+			if car != null: snap["car"] = car.global_transform
+			if _opponent_car != null and _opponent_car.visible: snap["opp"] = _opponent_car.global_transform
+			_replay_buffer.append(snap)
+			if _replay_buffer.size() > 120:
+				_replay_buffer.pop_front()
 
 	# Dynamic stadium audience hype & periodic motivational chants
 	if _crowd != null and ball != null and not get_tree().paused and not is_goal_pause:
@@ -691,13 +948,34 @@ func _trigger_goal(label_text: String, team_color: Color, burst_pos: Vector3) ->
 		camera_pivot.add_shake(0.95)
 	if goal_burst != null:
 		goal_burst.global_position = burst_pos
-		goal_burst.color = team_color
+		var ge_idx: int = int(GameSettings.car_config.get("goal_explosion", 0))
+		match ge_idx:
+			1: goal_burst.color = Color(1.0, 0.84, 0.22) # Golden Confetti
+			2: goal_burst.color = Color(0.28, 0.94, 1.0) # Cyber Shockwave
+			3: goal_burst.color = Color(0.96, 0.28, 0.92) # Plasma Ring
+			_: goal_burst.color = team_color
 		goal_burst.restart()
 		goal_burst.emitting = true
 
-	if car != null:
+	if car != null and not GameSettings.spectate_mode:
 		var push_dir: Vector3 = (car.global_position - burst_pos).normalized()
 		car.apply_central_impulse(push_dir * 1650.0 + Vector3.UP * 520.0)
+
+	# Kick off slow-mo goal replay when we have buffered highlight frames
+	if not _replay_buffer.is_empty() and not is_match_over:
+		_replay_frames = _replay_buffer.duplicate()
+		_replay_cursor = 0.0
+		_is_replaying = true
+		if hud != null:
+			hud.show_banner("REPLAY ●  %s  [Space: Skip]" % full_text, Color(1.0, 0.88, 0.28), 6.0)
+
+
+func _end_goal_replay() -> void:
+	_is_replaying = false
+	_replay_frames.clear()
+	_replay_buffer.clear()
+	if is_goal_pause:
+		_reset_timer = 0.05
 
 
 func _finish_match() -> void:
@@ -723,7 +1001,10 @@ func _finish_match() -> void:
 			GameSettings.record_stat_for_slot("p2", "wins_total", 1.0)
 			GameSettings.add_xp_for_slot("p2", 150, 2)
 	if hud != null:
-		hud.show_banner(winner_text + "  (Press R or Menu → New Game)", color, 999.0)
+		var extra_msg: String = ""
+		if GameSettings.tournament_active:
+			extra_msg = "  |  " + GameSettings.record_tournament_result(score_blue > score_orange)
+		hud.show_banner(winner_text + extra_msg + "  (Press R or Menu → New Game)", color, 999.0)
 
 
 func reset_kickoff() -> void:

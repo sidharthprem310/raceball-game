@@ -13,7 +13,7 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
-const APP_VERSION := "v1.2.4"
+const APP_VERSION := "v1.3.0"
 const SLOT_COUNT := 3
 
 const TEAM_SIZE_OPTIONS: Array[int] = [1, 2, 3, 5, 7]
@@ -23,6 +23,47 @@ const FIELD_MODE_LABELS: Array[String] = [
 	"Standard (3v3)",
 	"Large (5v5)",
 	"Grand Stadium (7v7)",
+]
+const STADIUM_THEMES: Array[String] = [
+	"Night Stadium",
+	"Sunny Day",
+	"Golden Sunset",
+	"Night Rain",
+	"Neon Cyber Arena",
+	"Desert Dome",
+]
+const CAR_BODY_STYLES: Array[String] = [
+	"Sports (Default)",
+	"Muscle GT",
+	"Hypercar",
+	"Power Truck",
+]
+const CAR_DECALS: Array[String] = [
+	"None",
+	"Racing Stripes",
+	"Flame Hood",
+	"Cyber Lines",
+]
+const GOAL_EXPLOSIONS: Array[String] = [
+	"Team Nova",
+	"Golden Confetti",
+	"Cyber Shockwave",
+	"Plasma Ring",
+]
+const BOOST_TRAILS: Array[String] = [
+	"Plasma Orange",
+	"Blue Ion",
+	"Emerald Nitro",
+	"Solar Gold",
+	"Cyber Magenta",
+]
+const QUICK_CHATS: Array[String] = [
+	"I got it!",
+	"Pass left!",
+	"Defending!",
+	"Nice shot!",
+	"Need boost!",
+	"Great pass!",
 ]
 const CROWD_DENSITY_LABELS: Array[String] = [
 	"Low (Mobile Fast)",
@@ -97,6 +138,10 @@ const DEFAULT_CAR := {
 	"underglow_enabled": true,
 	"underglow_color": Color(0.20, 0.78, 1.0),
 	"spoiler_style": 1, # 0=None, 1=Street, 2=GT Wing, 3=Aero Twin
+	"body_style": 0, # 0=Sports, 1=Muscle, 2=Hypercar, 3=Truck
+	"decal_style": 0, # 0=None, 1=Stripes, 2=Flames, 3=Cyber
+	"goal_explosion": 0, # 0=Nova, 1=Confetti, 2=Shockwave, 3=Plasma Ring
+	"boost_trail": 0, # 0=Orange, 1=Blue Ion, 2=Emerald, 3=Gold, 4=Magenta
 	"wheel_scale": 1.0,
 	"susp_stiffness": 1.0,
 	"ride_height": 0.0,
@@ -177,6 +222,16 @@ var mp_team_size: int = 1 # 1, 2, 3, 5, 7 (players per side)
 var mp_field_mode: int = 0 # 0=Auto, 1=Compact, 2=Standard, 3=Large, 4=Grand Stadium
 var mp_crowd_density: int = 1 # 0=Low, 1=Normal, 2=Packed, 3=Championship
 var mp_player_role: int = 2 # 0=Defend, 1=Pass, 2=Shoot
+var stadium_theme: int = 0 # 0..5 matching STADIUM_THEMES
+var spectate_mode: bool = false
+var spectate_invisible: bool = false
+var spectate_target_name: String = ""
+var spectate_target_uid: String = ""
+var tournament_active: bool = false
+var tournament_round: int = 0 # 0=QF, 1=SF, 2=Final, 3=Champion
+var tournament_teams: Array[String] = []
+var tournament_winners: Array[String] = []
+var tournament_trophies: int = 0
 
 # Connected Friends (stores ONLY public card: code, name, level, xp)
 var connected_friends: Array[Dictionary] = []
@@ -762,6 +817,65 @@ func get_level_from_xp(xp_val: int) -> int:
 	return maxi(1, int(floorf(sqrt(float(maxi(xp_val, 0)) / 100.0))) + 1)
 
 
+func get_rank_tier(xp_val: int) -> Dictionary:
+	if xp_val >= 5000:
+		return {"name": "Champion", "color": Color(1.0, 0.35, 0.85)}
+	elif xp_val >= 2800:
+		return {"name": "Diamond", "color": Color(0.32, 0.86, 1.0)}
+	elif xp_val >= 1500:
+		return {"name": "Platinum", "color": Color(0.75, 0.94, 1.0)}
+	elif xp_val >= 700:
+		return {"name": "Gold", "color": Color(1.0, 0.82, 0.22)}
+	elif xp_val >= 250:
+		return {"name": "Silver", "color": Color(0.82, 0.86, 0.92)}
+	return {"name": "Bronze", "color": Color(0.82, 0.52, 0.28)}
+
+
+func start_new_tournament() -> void:
+	var p_name: String = get_active_display_name()
+	if p_name == "Not Signed In":
+		p_name = "Player"
+	tournament_teams = [p_name, "Apex Strikers", "Nitro Wolves", "Solar Drift", "Cyber Hawks", "Turbo Titans", "Neon Foxes", "Iron Pulse"]
+	tournament_winners = []
+	tournament_round = 0
+	tournament_active = true
+	save_all()
+
+
+func record_tournament_result(player_won: bool) -> String:
+	if not tournament_active:
+		return ""
+	var p_name: String = tournament_teams[0] if not tournament_teams.is_empty() else "Player"
+	if not player_won:
+		tournament_active = false
+		save_all()
+		return "Eliminated in %s. Start a new Cup anytime!" % _round_name(tournament_round)
+	tournament_winners.append(p_name)
+	tournament_round += 1
+	if tournament_round >= 3:
+		tournament_active = false
+		tournament_trophies += 1
+		add_xp(500, 5)
+		save_all()
+		return "CHAMPION! You won the RaceBall Cup (+500 XP, +5 Upgrade Pts)!"
+	save_all()
+	return "Victory! Advanced to %s!" % _round_name(tournament_round)
+
+
+func _round_name(r: int) -> String:
+	return "Quarter-Final" if r == 0 else ("Semi-Final" if r == 1 else "Grand Final")
+
+
+func filter_chat_message(raw: String) -> String:
+	var clean: String = raw.strip_edges().left(90)
+	var bad_words: Array[String] = ["fuck", "shit", "bitch", "asshole", "idiot", "stupid", "noob", "hack"]
+	for bw: String in bad_words:
+		var rx := RegEx.new()
+		rx.compile("(?i)\\b" + bw + "\\b")
+		clean = rx.sub(clean, "****", true)
+	return clean
+
+
 func get_profile_friend_code(profile_id: String) -> String:
 	var hc := HashingContext.new()
 	hc.start(HashingContext.HASH_SHA256)
@@ -1047,6 +1161,8 @@ func _write_config_to(path: String, include_timestamp: bool = false) -> void:
 	cfg.set_value("match", "field_mode", mp_field_mode)
 	cfg.set_value("match", "crowd_density", mp_crowd_density)
 	cfg.set_value("match", "player_role", mp_player_role)
+	cfg.set_value("match", "stadium_theme", stadium_theme)
+	cfg.set_value("tournament", "trophies", tournament_trophies)
 	cfg.set_value("social", "friends", connected_friends)
 	if include_timestamp:
 		var dt: Dictionary = Time.get_datetime_dict_from_system()
@@ -1090,6 +1206,8 @@ func _read_config_from(path: String) -> bool:
 	mp_field_mode = clampi(int(cfg.get_value("match", "field_mode", mp_field_mode)), 0, 4)
 	mp_crowd_density = clampi(int(cfg.get_value("match", "crowd_density", mp_crowd_density)), 0, 3)
 	mp_player_role = clampi(int(cfg.get_value("match", "player_role", mp_player_role)), 0, 2)
+	stadium_theme = clampi(int(cfg.get_value("match", "stadium_theme", stadium_theme)), 0, STADIUM_THEMES.size() - 1)
+	tournament_trophies = int(cfg.get_value("tournament", "trophies", tournament_trophies))
 	var saved_friends: Variant = cfg.get_value("social", "friends", [])
 	connected_friends.clear()
 	if saved_friends is Array:

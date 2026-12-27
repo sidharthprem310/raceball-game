@@ -21,6 +21,8 @@ signal appeals_loaded(appeals: Array[Dictionary])
 signal admin_players_loaded(players: Array[Dictionary])
 signal admin_appeals_loaded(appeals: Array[Dictionary])
 signal admin_action_finished(success: bool, message: String)
+signal leaderboard_loaded(entries: Array[Dictionary])
+signal cloud_rooms_loaded(rooms: Array[Dictionary])
 signal verification_sent(success: bool, message: String)
 signal email_verified_changed(verified: bool)
 signal status_message(message: String)
@@ -354,6 +356,7 @@ func _refresh_id_token(silent_startup: bool) -> void:
 		is_signed_in = not uid.is_empty() and not id_token.is_empty()
 		_save_session()
 		if silent_startup and is_signed_in:
+			check_email_verified()
 			_create_or_load_player_doc(display_name)
 	)
 
@@ -598,6 +601,82 @@ func load_my_appeals() -> void:
 					out.append(parsed)
 		appeals_loaded.emit(out)
 	)
+
+
+# --- Global Leaderboards (Reads ONLY public_profiles: name, level, xp, friendCode) ---
+func fetch_leaderboard() -> void:
+	if not is_signed_in or not is_configured:
+		leaderboard_loaded.emit([])
+		return
+	var url: String = "%s/public_profiles?pageSize=100" % _firestore_base()
+	_do_request(url, HTTPClient.METHOD_GET, _auth_headers(), "", func(ok: bool, code: int, data: Variant) -> void:
+		var out: Array[Dictionary] = []
+		if ok and code == 200 and (data is Dictionary):
+			var docs: Variant = (data as Dictionary).get("documents", [])
+			if docs is Array:
+				for item: Variant in docs:
+					if item is Dictionary:
+						out.append(_from_firestore_doc(item as Dictionary))
+			out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int(a.get("xp", 0)) > int(b.get("xp", 0))
+			)
+		leaderboard_loaded.emit(out)
+	)
+
+
+# --- Cross-Internet Cloud Room Directory (Firestore `rooms/{roomId}`, NO PIN stored!) ---
+func publish_cloud_room(room_id: String, info: Dictionary) -> void:
+	if not is_signed_in or is_banned or not is_configured:
+		return
+	var safe_id: String = room_id.strip_edges().left(40)
+	var doc: Dictionary = {
+		"roomId": safe_id,
+		"name": str(info.get("name", "RaceBall Room")).left(32),
+		"hostUid": uid,
+		"hostName": display_name.left(24),
+		"region": str(info.get("region", "Asia")).left(32),
+		"ip": str(info.get("ip", "")).left(48),
+		"port": clampi(int(info.get("port", 7777)), 1024, 65535),
+		"isPrivate": bool(info.get("private", false)),
+		"teamSize": clampi(int(info.get("team_size", 1)), 1, 7),
+		"players": clampi(int(info.get("players", 1)), 1, 14),
+		"maxPlayers": clampi(int(info.get("max_players", 2)), 2, 14),
+		"updatedAt": int(Time.get_unix_time_from_system()),
+	}
+	var url: String = "%s/rooms/%s" % [_firestore_base(), safe_id.uri_encode()]
+	var payload: String = JSON.stringify({"fields": _to_firestore_fields(doc)})
+	_do_request(url, HTTPClient.METHOD_PATCH, _auth_headers(), payload, func(_ok: bool, _c: int, _d: Variant) -> void: pass)
+
+
+func fetch_cloud_rooms(region_filter: String = "All Regions") -> void:
+	if not is_signed_in or not is_configured:
+		cloud_rooms_loaded.emit([])
+		return
+	var url: String = "%s/rooms?pageSize=60" % _firestore_base()
+	_do_request(url, HTTPClient.METHOD_GET, _auth_headers(), "", func(ok: bool, code: int, data: Variant) -> void:
+		var out: Array[Dictionary] = []
+		if ok and code == 200 and (data is Dictionary):
+			var now_s: int = int(Time.get_unix_time_from_system())
+			var docs: Variant = (data as Dictionary).get("documents", [])
+			if docs is Array:
+				for item: Variant in docs:
+					if item is Dictionary:
+						var d: Dictionary = _from_firestore_doc(item as Dictionary)
+						var age: int = now_s - int(d.get("updatedAt", 0))
+						if age > 3600:
+							continue
+						if region_filter != "All Regions" and str(d.get("region", "")) != region_filter:
+							continue
+						out.append(d)
+		cloud_rooms_loaded.emit(out)
+	)
+
+
+func delete_cloud_room(room_id: String) -> void:
+	if not is_signed_in or not is_configured or room_id.is_empty():
+		return
+	var url: String = "%s/rooms/%s" % [_firestore_base(), room_id.uri_encode()]
+	_do_request(url, HTTPClient.METHOD_DELETE, _auth_headers(), "", func(_ok: bool, _c: int, _d: Variant) -> void: pass)
 
 
 # --- Admin Panel API (Enforced by Firestore Rules: requires `admins/{uid}`) ---

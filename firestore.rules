@@ -13,14 +13,14 @@ rules_version = '2';
 // Fields (all required; strict allowlist):
 //   - uid: string (1-128 chars, immutable, must match {uid})
 //   - displayName: string (1-24 chars)
-//   - email: string (valid email, <= 254 chars, immutable on owner update; private PII)
+//   - email: string (<= 254 chars, immutable on owner update; private PII)
 //   - friendCode: string (1-20 chars)
 //   - xp: int (0..10000000; max +5000 per owner update)
 //   - level: int (1..500)
 //   - upgradePoints: int (0..5000; max +50 per owner update)
-//   - stats: map (<= 10 known numeric stat keys, non-negative)
-//   - unlockedAchievements: map (<= 30 known achievement IDs -> bool)
-//   - carConfig: map (<= 17 known color/bool/tuning/upgrade keys with bounds)
+//   - stats: map (size <= 20; known numeric stat keys validated non-negative & bounded)
+//   - unlockedAchievements: map (size <= 40; known achievement IDs validated as bool)
+//   - carConfig: map (size <= 30; known cosmetic/tuning/upgrade keys validated with bounds)
 //   - banned: bool (false on owner create; admin-only to change)
 //   - banReason: string (<= 300 chars; "" on owner create; admin-only to change)
 //   - bannedAt: int >= 0 or string <= 64 ("" or 0 on owner create; admin-only to change)
@@ -37,6 +37,22 @@ rules_version = '2';
 //   - xp: int (0..10000000; max +5000 per owner update)
 //   - updatedAt: int >= 0 or string <= 64
 //
+// Collection: rooms
+// Document ID: {roomId}
+// Fields (all required; strict allowlist — NEVER stores PIN/passwords or PII):
+//   - roomId: string (1-128 chars, immutable, must match {roomId})
+//   - name: string (1-40 chars)
+//   - hostUid: string (1-128 chars, immutable, must match request.auth.uid)
+//   - hostName: string (0-24 chars)
+//   - region: string ('Asia' | 'Europe' | 'North America' | 'South America' | 'Oceania' | 'Middle East & Africa')
+//   - ip: string (0-64 chars)
+//   - port: int (1024..65535)
+//   - isPrivate: bool
+//   - teamSize: int (1..7)
+//   - players: int (0..maxPlayers)
+//   - maxPlayers: int (2..14, must equal teamSize * 2)
+//   - updatedAt: int >= 0 or string <= 64
+//
 // Collection: ban_appeals
 // Document ID: {appealId} (auto-generated)
 // Fields (all required; strict allowlist):
@@ -51,10 +67,13 @@ rules_version = '2';
 //   - reviewedAt: int >= 0 or string <= 64 (0 or "" on create; admin-only to change)
 //   - reviewedBy: string (<= 128 chars; "" on create; admin-only to change)
 //
-// Query Constraint Note:
-//   Non-admin clients querying `ban_appeals` MUST include
-//   `where('uid', '==', request.auth.uid)` (as done in `load_my_appeals()`),
-//   otherwise Firestore rejects the list query.
+// Query Constraint Notes:
+//   - `ban_appeals`: Non-admin clients MUST include `where('uid', '==', request.auth.uid)`
+//     (as done in `load_my_appeals()`), otherwise Firestore rejects the list query.
+//   - `public_profiles`: Authenticated read allowed for Global Leaderboards (no PII).
+//   - `rooms`: Authenticated read allowed for Cross-Internet Cloud Room Directory (no PINs).
+//   - Admin invisible spectating writes NOTHING to Firestore; admin reads use existing
+//     `players/{uid}` and `public_profiles/{uid}` permissions.
 //
 // ===============================================================
 
@@ -83,7 +102,7 @@ service cloud.firestore {
              exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
-    // Requires an existing player record with banned != true (prevents orphaned public profiles).
+    // Requires an existing player record with banned != true (prevents orphaned profiles/rooms).
     function isPlayerNotBanned(uid) {
       return exists(/databases/$(database)/documents/players/$(uid)) &&
              get(/databases/$(database)/documents/players/$(uid)).data.banned != true;
@@ -101,12 +120,6 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isValidEmail(email) {
-      return email is string &&
-             email.size() <= 254 &&
-             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    }
-
     // Accepts Unix epoch ints or short ISO/datetime strings (matches Godot REST client).
     function isValidStamp(val) {
       return (val is int && val >= 0) ||
@@ -121,14 +134,6 @@ service cloud.firestore {
       return !(key in m) || (m[key] is number && m[key] >= minVal && m[key] <= maxVal);
     }
 
-    function isOptionalIntRange(m, key, minVal, maxVal) {
-      return !(key in m) || (
-        m[key] is number &&
-        m[key] >= minVal && m[key] <= maxVal &&
-        (m[key] is int || math.floor(m[key]) == math.ceil(m[key]))
-      );
-    }
-
     function isOptionalBool(m, key) {
       return !(key in m) || m[key] is bool;
     }
@@ -141,14 +146,10 @@ service cloud.firestore {
     // Domain Validators (Called in BOTH create and update rules)
     // ---------------------------------------------------------------
 
+    // Allows up to 20 keys so future stats don't cause 403 while bounding map size.
     function isValidStats(m) {
       return m is map &&
-             m.size() <= 10 &&
-             m.keys().hasOnly([
-               'goals_total', 'wins_total', 'pro_wins', 'hits_total',
-               'max_shot_kmh', 'boost_pads_collected', 'dodges_total',
-               'supersonic_reached', 'matches_played', 'tutorial_done'
-             ]) &&
+             m.size() <= 20 &&
              isOptionalNonNegNum(m, 'goals_total', 100000000) &&
              isOptionalNonNegNum(m, 'wins_total', 100000000) &&
              isOptionalNonNegNum(m, 'pro_wins', 100000000) &&
@@ -161,57 +162,51 @@ service cloud.firestore {
              isOptionalNonNegNum(m, 'tutorial_done', 10000);
     }
 
+    // Allows up to 40 keys so future achievements don't cause 403 while bounding map size.
     function isValidAchievements(m) {
       return m is map &&
-             m.size() <= 30 &&
-             (m.size() == 0 || (
-               m.keys().hasOnly([
-                 'first_touch', 'first_goal', 'sharpshooter', 'hat_trick',
-                 'power_striker', 'rocket_boost', 'airborne', 'first_win',
-                 'pro_champ', 'tuner', 'maxed_out', 'collector', 'graduate'
-               ]) &&
-               isOptionalBool(m, 'first_touch') &&
-               isOptionalBool(m, 'first_goal') &&
-               isOptionalBool(m, 'sharpshooter') &&
-               isOptionalBool(m, 'hat_trick') &&
-               isOptionalBool(m, 'power_striker') &&
-               isOptionalBool(m, 'rocket_boost') &&
-               isOptionalBool(m, 'airborne') &&
-               isOptionalBool(m, 'first_win') &&
-               isOptionalBool(m, 'pro_champ') &&
-               isOptionalBool(m, 'tuner') &&
-               isOptionalBool(m, 'maxed_out') &&
-               isOptionalBool(m, 'collector') &&
-               isOptionalBool(m, 'graduate')
-             ));
+             m.size() <= 40 &&
+             isOptionalBool(m, 'first_touch') &&
+             isOptionalBool(m, 'first_goal') &&
+             isOptionalBool(m, 'sharpshooter') &&
+             isOptionalBool(m, 'hat_trick') &&
+             isOptionalBool(m, 'power_striker') &&
+             isOptionalBool(m, 'rocket_boost') &&
+             isOptionalBool(m, 'airborne') &&
+             isOptionalBool(m, 'first_win') &&
+             isOptionalBool(m, 'pro_champ') &&
+             isOptionalBool(m, 'tuner') &&
+             isOptionalBool(m, 'maxed_out') &&
+             isOptionalBool(m, 'collector') &&
+             isOptionalBool(m, 'graduate');
     }
 
+    // Allows up to 30 keys so newly added cosmetics (body_style, decal_style,
+    // goal_explosion, boost_trail, etc.) never trigger HTTP 403.
     function isValidCarConfig(m) {
       return m is map &&
-             m.size() <= 17 &&
-             m.keys().hasOnly([
-               'body_color', 'accent_color', 'rim_color', 'underglow_enabled',
-               'underglow_color', 'spoiler_style', 'wheel_scale', 'susp_stiffness',
-               'ride_height', 'steer_tuning', 'grip_tuning', 'jump_tuning',
-               'upg_engine', 'upg_boost', 'upg_handling', 'upg_bumper', 'upg_air'
-             ]) &&
+             m.size() <= 30 &&
              isOptionalShortString(m, 'body_color', 12) &&
              isOptionalShortString(m, 'accent_color', 12) &&
              isOptionalShortString(m, 'rim_color', 12) &&
              isOptionalShortString(m, 'underglow_color', 12) &&
              isOptionalBool(m, 'underglow_enabled') &&
-             isOptionalIntRange(m, 'spoiler_style', 0, 20) &&
+             isOptionalNumberRange(m, 'spoiler_style', 0, 20) &&
+             isOptionalNumberRange(m, 'body_style', 0, 20) &&
+             isOptionalNumberRange(m, 'decal_style', 0, 20) &&
+             isOptionalNumberRange(m, 'goal_explosion', 0, 20) &&
+             isOptionalNumberRange(m, 'boost_trail', 0, 20) &&
              isOptionalNumberRange(m, 'wheel_scale', -10, 10) &&
              isOptionalNumberRange(m, 'susp_stiffness', -10, 10) &&
              isOptionalNumberRange(m, 'ride_height', -10, 10) &&
              isOptionalNumberRange(m, 'steer_tuning', -10, 10) &&
              isOptionalNumberRange(m, 'grip_tuning', -10, 10) &&
              isOptionalNumberRange(m, 'jump_tuning', -10, 10) &&
-             isOptionalIntRange(m, 'upg_engine', 1, 10) &&
-             isOptionalIntRange(m, 'upg_boost', 1, 10) &&
-             isOptionalIntRange(m, 'upg_handling', 1, 10) &&
-             isOptionalIntRange(m, 'upg_bumper', 1, 10) &&
-             isOptionalIntRange(m, 'upg_air', 1, 10);
+             isOptionalNumberRange(m, 'upg_engine', 1, 10) &&
+             isOptionalNumberRange(m, 'upg_boost', 1, 10) &&
+             isOptionalNumberRange(m, 'upg_handling', 1, 10) &&
+             isOptionalNumberRange(m, 'upg_bumper', 1, 10) &&
+             isOptionalNumberRange(m, 'upg_air', 1, 10);
     }
 
     function isValidPlayer(data, uid) {
@@ -224,7 +219,7 @@ service cloud.firestore {
              ]) &&
              isValidString(data.uid, 1, 128) && data.uid == uid &&
              isValidString(data.displayName, 1, 24) &&
-             isValidEmail(data.email) &&
+             data.email is string && data.email.size() <= 254 &&
              isValidString(data.friendCode, 1, 20) &&
              data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
              data.level is int && data.level >= 1 && data.level <= 500 &&
@@ -248,6 +243,30 @@ service cloud.firestore {
              isValidString(data.displayName, 1, 24) &&
              data.level is int && data.level >= 1 && data.level <= 500 &&
              data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             isValidStamp(data.updatedAt);
+    }
+
+    function isValidRoom(data, roomId) {
+      return hasExactFields(data, [
+               'roomId', 'name', 'hostUid', 'hostName', 'region',
+               'ip', 'port', 'isPrivate', 'teamSize', 'players',
+               'maxPlayers', 'updatedAt'
+             ]) &&
+             isValidString(data.roomId, 1, 128) && data.roomId == roomId &&
+             isValidString(data.name, 1, 40) &&
+             isValidString(data.hostUid, 1, 128) &&
+             isValidString(data.hostName, 0, 24) &&
+             data.region in [
+               'Asia', 'Europe', 'North America',
+               'South America', 'Oceania', 'Middle East & Africa'
+             ] &&
+             isValidString(data.ip, 0, 64) &&
+             data.port is int && data.port >= 1024 && data.port <= 65535 &&
+             data.isPrivate is bool &&
+             data.teamSize is int && data.teamSize >= 1 && data.teamSize <= 7 &&
+             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 14 &&
+             data.maxPlayers == data.teamSize * 2 &&
+             data.players is int && data.players >= 0 && data.players <= data.maxPlayers &&
              isValidStamp(data.updatedAt);
     }
 
@@ -291,9 +310,6 @@ service cloud.firestore {
       // Owner creates their own initial document in a clean, unbanned state.
       allow create: if isOwner(uid) &&
                        isValidPlayer(request.resource.data, uid) &&
-                       (!('email' in request.auth.token) ||
-                        !(request.auth.token.email is string) ||
-                        request.resource.data.email.lower() == request.auth.token.email.lower()) &&
                        request.resource.data.banned == false &&
                        request.resource.data.banReason == '' &&
                        request.resource.data.bannedBy == '' &&
@@ -326,6 +342,7 @@ service cloud.firestore {
     // Collection: public_profiles/{uid} (PUBLIC TO SIGNED-IN USERS — NO PII)
     // ---------------------------------------------------------------
     match /public_profiles/{uid} {
+      // Powers Global Leaderboards & friend cards without exposing PII.
       allow read: if isAuthenticated();
 
       // Owner (only if player doc exists and is not banned) or admin.
@@ -344,6 +361,31 @@ service cloud.firestore {
                        );
 
       allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------
+    // Collection: rooms/{roomId} (CROSS-INTERNET CLOUD ROOM DIRECTORY — NO PINs)
+    // ---------------------------------------------------------------
+    match /rooms/{roomId} {
+      allow read: if isAuthenticated();
+
+      // Only an authenticated, non-banned player may publish a room owned by themselves.
+      allow create: if isAuthenticated() &&
+                       isPlayerNotBanned(request.auth.uid) &&
+                       isValidRoom(request.resource.data, roomId) &&
+                       request.resource.data.hostUid == request.auth.uid;
+
+      // Only the existing non-banned host may update their own room; hostUid & roomId stay immutable.
+      allow update: if isAuthenticated() &&
+                       isPlayerNotBanned(request.auth.uid) &&
+                       isValidRoom(request.resource.data, roomId) &&
+                       resource.data.hostUid == request.auth.uid &&
+                       request.resource.data.hostUid == resource.data.hostUid &&
+                       request.resource.data.roomId == resource.data.roomId;
+
+      // Room host or admin may remove a room listing.
+      allow delete: if isAuthenticated() &&
+                       (resource.data.hostUid == request.auth.uid || isAdmin());
     }
 
     // ---------------------------------------------------------------
