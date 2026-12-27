@@ -27,12 +27,27 @@ var _auth_nav_btn: Button
 var _admin_nav_btn: Button
 var _admin_panel: AdminPanel
 var _auth_status_lbl: Label
-var _auth_email_in: LineEdit
-var _auth_pass_in: LineEdit
-var _auth_name_in: LineEdit
+var _auth_signin_email_in: LineEdit
+var _auth_signin_pass_in: LineEdit
+var _auth_signup_name_in: LineEdit
+var _auth_signup_email_in: LineEdit
+var _auth_signup_pass_in: LineEdit
+var _auth_reset_email_in: LineEdit
+var _auth_tab_signin_btn: Button
+var _auth_tab_signup_btn: Button
+var _auth_tab_reset_btn: Button
+var _auth_signin_view: VBoxContainer
+var _auth_signup_view: VBoxContainer
+var _auth_reset_view: VBoxContainer
+var _auth_verify_box: PanelContainer
+var _auth_verify_lbl: Label
 var _auth_signed_in_box: VBoxContainer
 var _auth_logged_out_box: VBoxContainer
 var _auth_user_lbl: Label
+var _cloud_profile_card: PanelContainer
+var _cloud_profile_lbl: Label
+var _profiles_locked_lbl: Label
+var _profiles_friend_section: VBoxContainer
 var _ban_box: VBoxContainer
 var _ban_reason_lbl: Label
 var _appeal_input: TextEdit
@@ -122,6 +137,13 @@ func _ready() -> void:
 	)
 	FirebaseAuth.admin_status_changed.connect(func(_is_adm: bool) -> void: _refresh_auth_ui())
 	FirebaseAuth.ban_status_changed.connect(func(_is_b: bool, _r: String) -> void: _refresh_auth_ui())
+	FirebaseAuth.email_verified_changed.connect(func(_v: bool) -> void: _refresh_auth_ui())
+	FirebaseAuth.verification_sent.connect(func(ok: bool, msg: String) -> void:
+		if _auth_verify_lbl != null:
+			_auth_verify_lbl.text = msg
+			_auth_verify_lbl.modulate = Color(0.50, 0.96, 0.66) if ok else Color(1.0, 0.48, 0.48)
+		_show_toast(msg)
+	)
 	FirebaseAuth.appeal_submitted.connect(func(ok: bool, msg: String) -> void:
 		if _appeal_status_lbl != null:
 			_appeal_status_lbl.text = msg
@@ -326,18 +348,18 @@ func _init_styles() -> void:
 	_style_btn = StyleBoxFlat.new()
 	_style_btn.bg_color = Color(0.11, 0.18, 0.29, 0.92)
 	_style_btn.set_corner_radius_all(8)
-	_style_btn.content_margin_left = 14
-	_style_btn.content_margin_right = 14
-	_style_btn.content_margin_top = 10
-	_style_btn.content_margin_bottom = 10
+	_style_btn.content_margin_left = 12
+	_style_btn.content_margin_right = 12
+	_style_btn.content_margin_top = 7
+	_style_btn.content_margin_bottom = 7
 
 	_style_btn_primary = StyleBoxFlat.new()
 	_style_btn_primary.bg_color = Color(0.16, 0.52, 0.96, 1.0)
 	_style_btn_primary.set_corner_radius_all(8)
-	_style_btn_primary.content_margin_left = 14
-	_style_btn_primary.content_margin_right = 14
-	_style_btn_primary.content_margin_top = 10
-	_style_btn_primary.content_margin_bottom = 10
+	_style_btn_primary.content_margin_left = 12
+	_style_btn_primary.content_margin_right = 12
+	_style_btn_primary.content_margin_top = 7
+	_style_btn_primary.content_margin_bottom = 7
 
 
 func _build_ui() -> void:
@@ -410,11 +432,21 @@ func _build_ui() -> void:
 	rail.add_child(_progress_summary)
 	rail.add_child(HSeparator.new())
 
+	var nav_scroll := ScrollContainer.new()
+	nav_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	nav_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rail.add_child(nav_scroll)
+
+	var nav_vbox := VBoxContainer.new()
+	nav_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav_vbox.add_theme_constant_override("separation", 5)
+	nav_scroll.add_child(nav_vbox)
+
 	var nav_items: Array[Array] = [
 		["play", "Play"],
 		["auth", "Account / Sign In"],
 		["online", "Play Online / Rooms"],
-		["profiles", "Local Profiles"],
+		["profiles", "Player Profiles"],
 		["garage", "Car & Upgrades"],
 		["saves", "Save / Load Progress"],
 		["achievements", "Achievements"],
@@ -428,6 +460,7 @@ func _build_ui() -> void:
 		var id: String = str(item[0])
 		var text: String = str(item[1])
 		var btn := _make_btn(text, id == "play")
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if id == "admin":
 			btn.visible = false
 			btn.modulate = Color(1.0, 0.84, 0.28)
@@ -441,14 +474,12 @@ func _build_ui() -> void:
 			else:
 				_show_page(id)
 		)
-		rail.add_child(btn)
+		nav_vbox.add_child(btn)
 		_nav_buttons[id] = btn
 
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rail.add_child(spacer)
-
+	rail.add_child(HSeparator.new())
 	var btn_exit := _make_btn("Exit Game", false)
+	btn_exit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_exit.modulate = Color(1.0, 0.62, 0.62)
 	btn_exit.pressed.connect(func() -> void:
 		_sound.play_click()
@@ -714,19 +745,24 @@ func _refresh_auth_ui() -> void:
 	if _auth_user_lbl != null and FirebaseAuth.is_signed_in:
 		var role_txt: String = "  [DEVELOPER ADMIN]" if FirebaseAuth.is_admin else ""
 		var st_txt: String = "BANNED" if FirebaseAuth.is_banned else "ACTIVE"
-		_auth_user_lbl.text = "Signed in: %s%s\nEmail: %s\nStatus: %s   |   Level %d (%d XP)" % [
+		var ver_txt: String = "Verified" if FirebaseAuth.email_verified else "Unverified (check inbox)"
+		_auth_user_lbl.text = "Signed in: %s%s\nEmail: %s  (%s)\nStatus: %s   |   Level %d (%d XP)" % [
 			FirebaseAuth.display_name,
 			role_txt,
 			FirebaseAuth.email,
+			ver_txt,
 			st_txt,
 			GameSettings.get_level_from_xp(GameSettings.total_xp),
 			GameSettings.total_xp,
 		]
+	if _auth_verify_box != null:
+		_auth_verify_box.visible = FirebaseAuth.is_signed_in and not FirebaseAuth.email_verified
 	if _ban_box != null:
 		_ban_box.visible = FirebaseAuth.is_signed_in and FirebaseAuth.is_banned
 	if _ban_reason_lbl != null and FirebaseAuth.is_banned:
 		var br: String = FirebaseAuth.ban_reason if not FirebaseAuth.ban_reason.is_empty() else "Fair-play violation / cheating detected."
 		_ban_reason_lbl.text = "Your account is currently BANNED from Single Player & Multiplayer.\nReason: %s\n\nYou can submit a request below asking Admin (Sidharth Prem) to review and revoke your ban." % br
+	_refresh_profiles_ui()
 
 
 func _make_btn(txt: String, primary: bool) -> Button:
@@ -804,8 +840,23 @@ func _refresh_progress() -> void:
 	_refresh_garage_upgrades()
 
 
+func _switch_auth_tab(tab_id: String) -> void:
+	if _auth_signin_view != null:
+		_auth_signin_view.visible = (tab_id == "signin")
+	if _auth_signup_view != null:
+		_auth_signup_view.visible = (tab_id == "signup")
+	if _auth_reset_view != null:
+		_auth_reset_view.visible = (tab_id == "reset")
+	if _auth_tab_signin_btn != null:
+		_auth_tab_signin_btn.add_theme_stylebox_override("normal", _style_btn_primary if tab_id == "signin" else _style_btn)
+	if _auth_tab_signup_btn != null:
+		_auth_tab_signup_btn.add_theme_stylebox_override("normal", _style_btn_primary if tab_id == "signup" else _style_btn)
+	if _auth_tab_reset_btn != null:
+		_auth_tab_reset_btn.add_theme_stylebox_override("normal", _style_btn_primary if tab_id == "reset" else _style_btn)
+
+
 func _build_auth_page() -> Control:
-	var vb := _make_page_header("Account & Authentication (Firebase)")
+	var vb := _make_page_header("Account & Authentication")
 
 	if not FirebaseAuth.is_configured:
 		var warn := Label.new()
@@ -820,51 +871,161 @@ func _build_auth_page() -> Control:
 	_auth_status_lbl.modulate = Color(0.75, 0.90, 1.0)
 	vb.add_child(_auth_status_lbl)
 
-	# Logged-out Sign In / Sign Up Box
+	# Logged-out container with separate Sign In / Create Account / Reset Password entities
 	_auth_logged_out_box = VBoxContainer.new()
-	_auth_logged_out_box.add_theme_constant_override("separation", 10)
-	_auth_name_in = LineEdit.new()
-	_auth_name_in.placeholder_text = "Display Name (for Create Account)"
-	_auth_logged_out_box.add_child(_auth_name_in)
-	_auth_email_in = LineEdit.new()
-	_auth_email_in.placeholder_text = "Email address"
-	_auth_logged_out_box.add_child(_auth_email_in)
-	_auth_pass_in = LineEdit.new()
-	_auth_pass_in.secret = true
-	_auth_pass_in.placeholder_text = "Password (min 6 characters)"
-	_auth_logged_out_box.add_child(_auth_pass_in)
+	_auth_logged_out_box.add_theme_constant_override("separation", 12)
 
-	var a_btns := HFlowContainer.new()
-	a_btns.add_theme_constant_override("h_separation", 10)
-	a_btns.add_theme_constant_override("v_separation", 8)
+	var tab_row := HFlowContainer.new()
+	tab_row.add_theme_constant_override("h_separation", 8)
+	tab_row.add_theme_constant_override("v_separation", 6)
+	_auth_tab_signin_btn = _make_btn("Sign In", true)
+	_auth_tab_signin_btn.custom_minimum_size = Vector2(120, 38)
+	_auth_tab_signup_btn = _make_btn("Create Account", false)
+	_auth_tab_signup_btn.custom_minimum_size = Vector2(150, 38)
+	_auth_tab_reset_btn = _make_btn("Reset Password", false)
+	_auth_tab_reset_btn.custom_minimum_size = Vector2(146, 38)
+	_auth_tab_signin_btn.pressed.connect(func() -> void: _switch_auth_tab("signin"))
+	_auth_tab_signup_btn.pressed.connect(func() -> void: _switch_auth_tab("signup"))
+	_auth_tab_reset_btn.pressed.connect(func() -> void: _switch_auth_tab("reset"))
+	tab_row.add_child(_auth_tab_signin_btn)
+	tab_row.add_child(_auth_tab_signup_btn)
+	tab_row.add_child(_auth_tab_reset_btn)
+	_auth_logged_out_box.add_child(tab_row)
+
+	# --- 1. SIGN IN ENTITY ---
+	var si_card := PanelContainer.new()
+	si_card.add_theme_stylebox_override("panel", _style_card)
+	var sim := MarginContainer.new()
+	sim.add_theme_constant_override("margin_left", 16)
+	sim.add_theme_constant_override("margin_right", 16)
+	sim.add_theme_constant_override("margin_top", 14)
+	sim.add_theme_constant_override("margin_bottom", 14)
+	si_card.add_child(sim)
+	_auth_signin_view = VBoxContainer.new()
+	_auth_signin_view.add_theme_constant_override("separation", 10)
+	var si_hdr := Label.new()
+	si_hdr.text = "Sign In to Your Account"
+	si_hdr.add_theme_font_size_override("font_size", 17)
+	_auth_signin_view.add_child(si_hdr)
+	var si_id_lbl := Label.new()
+	si_id_lbl.text = "Email Address or Display Name:"
+	si_id_lbl.add_theme_font_size_override("font_size", 12)
+	si_id_lbl.modulate = Color(0.78, 0.88, 1.0)
+	_auth_signin_view.add_child(si_id_lbl)
+	_auth_signin_email_in = LineEdit.new()
+	_auth_signin_email_in.placeholder_text = "Enter your email address (or saved display name)"
+	_auth_signin_view.add_child(_auth_signin_email_in)
+	var si_pw_lbl := Label.new()
+	si_pw_lbl.text = "Password:"
+	si_pw_lbl.add_theme_font_size_override("font_size", 12)
+	si_pw_lbl.modulate = Color(0.78, 0.88, 1.0)
+	_auth_signin_view.add_child(si_pw_lbl)
+	_auth_signin_pass_in = LineEdit.new()
+	_auth_signin_pass_in.secret = true
+	_auth_signin_pass_in.placeholder_text = "Enter your password"
+	_auth_signin_view.add_child(_auth_signin_pass_in)
+	var si_actions := HFlowContainer.new()
+	si_actions.add_theme_constant_override("h_separation", 12)
+	si_actions.add_theme_constant_override("v_separation", 8)
 	var btn_login := _make_btn("Sign In", true)
-	btn_login.custom_minimum_size = Vector2(130, 42)
+	btn_login.custom_minimum_size = Vector2(140, 42)
 	btn_login.pressed.connect(func() -> void:
 		_auth_status_lbl.text = "Signing in..."
-		FirebaseAuth.sign_in(_auth_email_in.text, _auth_pass_in.text)
+		_auth_status_lbl.modulate = Color(0.75, 0.90, 1.0)
+		FirebaseAuth.sign_in(_auth_signin_email_in.text, _auth_signin_pass_in.text)
 	)
-	var btn_reg := _make_btn("Create Account", false)
-	btn_reg.custom_minimum_size = Vector2(150, 42)
+	var btn_forgot_link := LinkButton.new()
+	btn_forgot_link.text = "Forgot / Reset Password?"
+	btn_forgot_link.underline = LinkButton.UNDERLINE_MODE_ALWAYS
+	btn_forgot_link.modulate = Color(0.42, 0.84, 1.0)
+	btn_forgot_link.pressed.connect(func() -> void:
+		if _auth_signin_email_in.text.contains("@"):
+			_auth_reset_email_in.text = _auth_signin_email_in.text
+		_switch_auth_tab("reset")
+	)
+	si_actions.add_child(btn_login)
+	si_actions.add_child(btn_forgot_link)
+	_auth_signin_view.add_child(si_actions)
+	sim.add_child(_auth_signin_view)
+
+	# --- 2. CREATE ACCOUNT (SIGN UP) ENTITY ---
+	_auth_signup_view = VBoxContainer.new()
+	_auth_signup_view.visible = false
+	_auth_signup_view.add_theme_constant_override("separation", 10)
+	var su_hdr := Label.new()
+	su_hdr.text = "Create a New Account"
+	su_hdr.add_theme_font_size_override("font_size", 17)
+	_auth_signup_view.add_child(su_hdr)
+	var su_note := Label.new()
+	su_note.text = "After clicking Create Account, a verification link will be sent to your email address."
+	su_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	su_note.add_theme_font_size_override("font_size", 12)
+	su_note.modulate = Color(0.76, 0.86, 0.98)
+	_auth_signup_view.add_child(su_note)
+	_auth_signup_name_in = LineEdit.new()
+	_auth_signup_name_in.placeholder_text = "Display Name (shown to other players)"
+	_auth_signup_view.add_child(_auth_signup_name_in)
+	_auth_signup_email_in = LineEdit.new()
+	_auth_signup_email_in.placeholder_text = "Email Address (for verification & login)"
+	_auth_signup_view.add_child(_auth_signup_email_in)
+	_auth_signup_pass_in = LineEdit.new()
+	_auth_signup_pass_in.secret = true
+	_auth_signup_pass_in.placeholder_text = "Password (min 6 characters)"
+	_auth_signup_view.add_child(_auth_signup_pass_in)
+	var btn_reg := _make_btn("Create Account & Send Verification", true)
+	btn_reg.custom_minimum_size = Vector2(240, 42)
 	btn_reg.pressed.connect(func() -> void:
-		_auth_status_lbl.text = "Creating account..."
-		FirebaseAuth.sign_up(_auth_email_in.text, _auth_pass_in.text, _auth_name_in.text)
+		_auth_status_lbl.text = "Creating account & sending verification email..."
+		_auth_status_lbl.modulate = Color(0.75, 0.90, 1.0)
+		FirebaseAuth.sign_up(_auth_signup_email_in.text, _auth_signup_pass_in.text, _auth_signup_name_in.text)
 	)
-	var btn_reset := _make_btn("Forgot Password", false)
-	btn_reset.pressed.connect(func() -> void:
-		FirebaseAuth.send_password_reset(_auth_email_in.text)
+	_auth_signup_view.add_child(btn_reg)
+	sim.add_child(_auth_signup_view)
+
+	# --- 3. RESET PASSWORD ENTITY ---
+	_auth_reset_view = VBoxContainer.new()
+	_auth_reset_view.visible = false
+	_auth_reset_view.add_theme_constant_override("separation", 10)
+	var rs_hdr := Label.new()
+	rs_hdr.text = "Reset Your Password"
+	rs_hdr.add_theme_font_size_override("font_size", 17)
+	_auth_reset_view.add_child(rs_hdr)
+	var rs_note := Label.new()
+	rs_note.text = "Enter your registered email address. We'll send a secure verification link so you can confirm it's you and create a new password."
+	rs_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rs_note.add_theme_font_size_override("font_size", 12)
+	rs_note.modulate = Color(0.76, 0.86, 0.98)
+	_auth_reset_view.add_child(rs_note)
+	_auth_reset_email_in = LineEdit.new()
+	_auth_reset_email_in.placeholder_text = "Registered email address"
+	_auth_reset_view.add_child(_auth_reset_email_in)
+	var rs_btns := HFlowContainer.new()
+	rs_btns.add_theme_constant_override("h_separation", 10)
+	rs_btns.add_theme_constant_override("v_separation", 8)
+	var btn_send_reset := _make_btn("Send Password Reset Link", true)
+	btn_send_reset.custom_minimum_size = Vector2(210, 42)
+	btn_send_reset.pressed.connect(func() -> void:
+		_auth_status_lbl.text = "Sending verification & password reset link..."
+		_auth_status_lbl.modulate = Color(0.75, 0.90, 1.0)
+		FirebaseAuth.send_password_reset(_auth_reset_email_in.text)
 	)
-	var btn_guest := _make_btn("Continue as Guest (Offline)", false)
+	var btn_back_si := _make_btn("< Back to Sign In", false)
+	btn_back_si.pressed.connect(func() -> void: _switch_auth_tab("signin"))
+	rs_btns.add_child(btn_send_reset)
+	rs_btns.add_child(btn_back_si)
+	_auth_reset_view.add_child(rs_btns)
+	sim.add_child(_auth_reset_view)
+
+	_auth_logged_out_box.add_child(si_card)
+
+	var btn_guest := _make_btn("Continue as Guest (Offline Solo Only)", false)
 	btn_guest.pressed.connect(func() -> void:
 		FirebaseAuth.enter_guest_mode()
 		_refresh_auth_ui()
 		_refresh_progress()
 		_close_overlay()
 	)
-	a_btns.add_child(btn_login)
-	a_btns.add_child(btn_reg)
-	a_btns.add_child(btn_reset)
-	a_btns.add_child(btn_guest)
-	_auth_logged_out_box.add_child(a_btns)
+	_auth_logged_out_box.add_child(btn_guest)
 	vb.add_child(_auth_logged_out_box)
 
 	# Logged-in Account Box
@@ -876,6 +1037,36 @@ func _build_auth_page() -> Control:
 	_auth_user_lbl.add_theme_font_size_override("font_size", 15)
 	_auth_signed_in_box.add_child(_auth_user_lbl)
 
+	# Email verification prompt (visible when account email isn't verified yet)
+	_auth_verify_box = PanelContainer.new()
+	_auth_verify_box.visible = false
+	_auth_verify_box.add_theme_stylebox_override("panel", _style_card)
+	var vm := MarginContainer.new()
+	vm.add_theme_constant_override("margin_left", 14)
+	vm.add_theme_constant_override("margin_right", 14)
+	vm.add_theme_constant_override("margin_top", 10)
+	vm.add_theme_constant_override("margin_bottom", 10)
+	_auth_verify_box.add_child(vm)
+	var vv := VBoxContainer.new()
+	vv.add_theme_constant_override("separation", 8)
+	vm.add_child(vv)
+	_auth_verify_lbl = Label.new()
+	_auth_verify_lbl.text = "Please verify your email address using the link sent to your inbox."
+	_auth_verify_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_auth_verify_lbl.modulate = Color(1.0, 0.84, 0.34)
+	vv.add_child(_auth_verify_lbl)
+	var v_btns := HFlowContainer.new()
+	v_btns.add_theme_constant_override("h_separation", 8)
+	v_btns.add_theme_constant_override("v_separation", 6)
+	var btn_resend := _make_btn("Resend Verification Email", true)
+	btn_resend.pressed.connect(func() -> void: FirebaseAuth.send_email_verification())
+	var btn_chk_ver := _make_btn("I've Verified — Check Status", false)
+	btn_chk_ver.pressed.connect(func() -> void: FirebaseAuth.check_email_verified())
+	v_btns.add_child(btn_resend)
+	v_btns.add_child(btn_chk_ver)
+	vv.add_child(v_btns)
+	_auth_signed_in_box.add_child(_auth_verify_box)
+
 	var si_btns := HFlowContainer.new()
 	si_btns.add_theme_constant_override("h_separation", 10)
 	si_btns.add_theme_constant_override("v_separation", 8)
@@ -883,7 +1074,8 @@ func _build_auth_page() -> Control:
 	btn_sync.pressed.connect(func() -> void:
 		FirebaseAuth.push_player_profile()
 		FirebaseAuth.refresh_my_ban_status()
-		_show_toast("Syncing with Firebase...")
+		FirebaseAuth.check_email_verified()
+		_show_toast("Syncing cloud progress...")
 	)
 	var btn_logout := _make_btn("Sign Out", false)
 	btn_logout.modulate = Color(1.0, 0.60, 0.60)
@@ -939,6 +1131,7 @@ func _build_auth_page() -> Control:
 	_my_appeals_list.add_theme_constant_override("separation", 6)
 	_auth_signed_in_box.add_child(_my_appeals_list)
 	vb.add_child(_auth_signed_in_box)
+	_switch_auth_tab("signin")
 	return vb
 
 
@@ -1479,53 +1672,42 @@ func _refresh_slots() -> void:
 
 
 func _build_profiles_page() -> Control:
-	var vb := _make_page_header("Player Profiles (Per-Player Scores & Achievements)")
-	var desc := Label.new()
-	desc.text = "Each player gets their own separate XP, Upgrade Points, Car Upgrades, Career Stats, and Achievements! Select P1 (Home/Solo) and P2 (Local 2P Away) below."
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.modulate = Color(0.82, 0.90, 0.98)
-	vb.add_child(desc)
+	var vb := _make_page_header("Player Profiles")
 
-	var add_row := HBoxContainer.new()
-	add_row.add_theme_constant_override("separation", 8)
-	_new_profile_input = LineEdit.new()
-	_new_profile_input.placeholder_text = "Enter new player name..."
-	_new_profile_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_row.add_child(_new_profile_input)
-	var btn_add := _make_btn("Create Player", true)
-	btn_add.pressed.connect(func() -> void:
-		var nm: String = _new_profile_input.text.strip_edges()
-		if nm.is_empty():
-			_show_toast("Please enter a player name.")
-			return
-		var new_id: String = GameSettings.create_profile(nm)
-		_new_profile_input.text = ""
-		GameSettings.select_p1_profile(new_id)
-		_show_toast("Created & selected profile: %s" % nm)
-	)
-	add_row.add_child(btn_add)
-	vb.add_child(add_row)
+	# --- Section 1: Authenticated Cloud Profile & Friends (ONLY visible after Sign In!) ---
+	_profiles_locked_lbl = Label.new()
+	_profiles_locked_lbl.text = "Sign in on the Account tab to view your personal profile, Friend Code, and connect with other players."
+	_profiles_locked_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_profiles_locked_lbl.modulate = Color(1.0, 0.82, 0.34)
+	vb.add_child(_profiles_locked_lbl)
 
-	_profiles_list_box = VBoxContainer.new()
-	_profiles_list_box.add_theme_constant_override("separation", 8)
-	vb.add_child(_profiles_list_box)
+	_cloud_profile_card = PanelContainer.new()
+	_cloud_profile_card.add_theme_stylebox_override("panel", _style_card)
+	var cpm := MarginContainer.new()
+	cpm.add_theme_constant_override("margin_left", 16)
+	cpm.add_theme_constant_override("margin_right", 16)
+	cpm.add_theme_constant_override("margin_top", 12)
+	cpm.add_theme_constant_override("margin_bottom", 12)
+	_cloud_profile_card.add_child(cpm)
+	_cloud_profile_lbl = Label.new()
+	_cloud_profile_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cloud_profile_lbl.add_theme_font_size_override("font_size", 15)
+	cpm.add_child(_cloud_profile_lbl)
+	vb.add_child(_cloud_profile_card)
 
-	# --- Connect With Other Players (Shares ONLY Name, Level & XP) ---
-	vb.add_child(HSeparator.new())
+	_profiles_friend_section = VBoxContainer.new()
+	_profiles_friend_section.add_theme_constant_override("separation", 8)
 	var f_hdr := Label.new()
-	var my_card: Dictionary = GameSettings.get_public_profile_card()
-	f_hdr.text = "Connect With Players  —  Your Code: %s  (Lv.%d · %d XP)" % [str(my_card["code"]), int(my_card["level"]), int(my_card["xp"])]
-	f_hdr.add_theme_font_size_override("font_size", 16)
+	f_hdr.text = "Connect With Players"
+	f_hdr.add_theme_font_size_override("font_size", 17)
 	f_hdr.modulate = Color(0.45, 0.90, 1.0)
-	vb.add_child(f_hdr)
-
+	_profiles_friend_section.add_child(f_hdr)
 	var f_note := Label.new()
-	f_note.text = "Privacy Guarantee: Connected players can see only your Display Name, Level & XP. Achievements & private stats stay completely hidden."
+	f_note.text = "Privacy: Connected players see only your Display Name, Level & XP. Achievements & private stats stay hidden."
 	f_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	f_note.add_theme_font_size_override("font_size", 12)
 	f_note.modulate = Color(0.76, 0.84, 0.94)
-	vb.add_child(f_note)
-
+	_profiles_friend_section.add_child(f_note)
 	var f_add_row := HBoxContainer.new()
 	f_add_row.add_theme_constant_override("separation", 8)
 	var f_code_in := LineEdit.new()
@@ -1544,93 +1726,169 @@ func _build_profiles_page() -> Control:
 			f_name_in.text = ""
 	)
 	f_add_row.add_child(btn_conn)
-	vb.add_child(f_add_row)
-
+	_profiles_friend_section.add_child(f_add_row)
 	_friends_list_box = VBoxContainer.new()
 	_friends_list_box.add_theme_constant_override("separation", 6)
-	vb.add_child(_friends_list_box)
+	_profiles_friend_section.add_child(_friends_list_box)
+	vb.add_child(_profiles_friend_section)
+
+	# --- Section 2: Offline Shared-Keyboard (Local 2P) Slots ---
+	vb.add_child(HSeparator.new())
+	var lp_hdr_row := HBoxContainer.new()
+	lp_hdr_row.add_theme_constant_override("separation", 10)
+	var lp_hdr := Label.new()
+	lp_hdr.text = "Offline Local Slots (Shared Keyboard 2P Only)"
+	lp_hdr.add_theme_font_size_override("font_size", 16)
+	lp_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lp_hdr_row.add_child(lp_hdr)
+	var btn_clear_lp := _make_btn("Clear Local Profiles", false)
+	btn_clear_lp.modulate = Color(1.0, 0.62, 0.62)
+	btn_clear_lp.pressed.connect(func() -> void:
+		GameSettings.clear_local_profiles()
+		_show_toast("Cleared old local profiles on this device.")
+	)
+	lp_hdr_row.add_child(btn_clear_lp)
+	vb.add_child(lp_hdr_row)
+
+	var lp_note := Label.new()
+	lp_note.text = "Saved locally on this device (kept across updates). Click 'Clear Local Profiles' above to remove any old pre-login profile names."
+	lp_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lp_note.add_theme_font_size_override("font_size", 12)
+	lp_note.modulate = Color(0.75, 0.84, 0.94)
+	vb.add_child(lp_note)
+
+	var add_row := HBoxContainer.new()
+	add_row.add_theme_constant_override("separation", 8)
+	_new_profile_input = LineEdit.new()
+	_new_profile_input.placeholder_text = "Add offline local slot name..."
+	_new_profile_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_row.add_child(_new_profile_input)
+	var btn_add := _make_btn("Add Slot", false)
+	btn_add.pressed.connect(func() -> void:
+		var nm: String = _new_profile_input.text.strip_edges()
+		if nm.is_empty():
+			_show_toast("Please enter a name.")
+			return
+		var new_id: String = GameSettings.create_profile(nm)
+		_new_profile_input.text = ""
+		GameSettings.select_p2_profile(new_id)
+		_show_toast("Added local slot: %s" % nm)
+	)
+	add_row.add_child(btn_add)
+	vb.add_child(add_row)
+
+	_profiles_list_box = VBoxContainer.new()
+	_profiles_list_box.add_theme_constant_override("separation", 8)
+	vb.add_child(_profiles_list_box)
 
 	_refresh_profiles_ui()
 	return vb
 
 
 func _refresh_profiles_ui() -> void:
+	var signed_in: bool = FirebaseAuth.is_signed_in
+	if _profiles_locked_lbl != null:
+		_profiles_locked_lbl.visible = not signed_in
+	if _cloud_profile_card != null:
+		_cloud_profile_card.visible = signed_in
+	if _profiles_friend_section != null:
+		_profiles_friend_section.visible = signed_in
+	if _cloud_profile_lbl != null and signed_in:
+		var my_card: Dictionary = GameSettings.get_public_profile_card()
+		_cloud_profile_lbl.text = "%s   |   Friend Code: %s\nLevel %d   |   XP: %d   |   Upgrade Pts: %d   |   Achievements: %d/%d" % [
+			str(my_card["name"]),
+			str(my_card["code"]),
+			int(my_card["level"]),
+			int(my_card["xp"]),
+			GameSettings.upgrade_points,
+			GameSettings.get_unlocked_achievement_count(),
+			GameSettings.ACHIEVEMENTS.size(),
+		]
+
 	if _profiles_list_box == null:
 		return
 	for c: Node in _profiles_list_box.get_children():
 		_profiles_list_box.remove_child(c)
 		c.queue_free()
 
-	for p: Dictionary in GameSettings.get_profile_list():
-		var pid: String = str(p["id"])
-		var pname: String = str(p.get("name", pid))
-		var is_p1: bool = (pid == GameSettings.active_profile_p1)
-		var is_p2: bool = (pid == GameSettings.active_profile_p2)
-		var p_stats: Dictionary = p.get("stats", {})
-		var ach_count: int = GameSettings.get_profile_achievement_count(pid)
+	# Hide local profile cards while completely signed out so old saved names never leak!
+	if not signed_in and not FirebaseAuth.is_guest_mode:
+		var hint := Label.new()
+		hint.text = "Offline local slots are hidden until you sign in or choose Guest mode."
+		hint.modulate = Color(0.68, 0.76, 0.88)
+		hint.add_theme_font_size_override("font_size", 12)
+		_profiles_list_box.add_child(hint)
+	else:
+		var single_p: bool = (GameSettings.profiles.size() <= 1)
+		for p: Dictionary in GameSettings.get_profile_list():
+			var pid: String = str(p["id"])
+			var pname: String = str(p.get("name", pid))
+			var is_p1: bool = (pid == GameSettings.active_profile_p1)
+			var is_p2: bool = (pid == GameSettings.active_profile_p2) and not single_p
+			var p_stats: Dictionary = p.get("stats", {})
+			var ach_count: int = GameSettings.get_profile_achievement_count(pid)
 
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", _style_card)
-		var m := MarginContainer.new()
-		m.add_theme_constant_override("margin_left", 14)
-		m.add_theme_constant_override("margin_right", 14)
-		m.add_theme_constant_override("margin_top", 10)
-		m.add_theme_constant_override("margin_bottom", 10)
-		card.add_child(m)
+			var card := PanelContainer.new()
+			card.add_theme_stylebox_override("panel", _style_card)
+			var m := MarginContainer.new()
+			m.add_theme_constant_override("margin_left", 14)
+			m.add_theme_constant_override("margin_right", 14)
+			m.add_theme_constant_override("margin_top", 10)
+			m.add_theme_constant_override("margin_bottom", 10)
+			card.add_child(m)
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		m.add_child(row)
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 10)
+			m.add_child(row)
 
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var tags: String = ""
-		if is_p1:
-			tags += " [P1 HOME]"
-		if is_p2:
-			tags += " [P2 AWAY]"
-		var t := Label.new()
-		t.text = "%s%s" % [pname, tags]
-		t.add_theme_font_size_override("font_size", 16)
-		t.modulate = Color(0.38, 0.86, 1.0) if is_p1 else (Color(1.0, 0.68, 0.28) if is_p2 else Color(0.95, 0.97, 1.0))
-		info.add_child(t)
-		var sub := Label.new()
-		sub.text = "XP: %d  |  Pts: %d  |  Goals: %d  |  Wins: %d  |  Ach: %d/%d" % [
-			int(p.get("xp", 0)),
-			int(p.get("upgrade_points", 0)),
-			int(p_stats.get("goals_total", 0)),
-			int(p_stats.get("wins_total", 0)),
-			ach_count,
-			GameSettings.ACHIEVEMENTS.size(),
-		]
-		sub.add_theme_font_size_override("font_size", 12)
-		sub.modulate = Color(0.76, 0.84, 0.94)
-		info.add_child(sub)
-		row.add_child(info)
+			var info := VBoxContainer.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var tags: String = ""
+			if is_p1:
+				tags += " [LOCAL P1]"
+			if is_p2:
+				tags += " [LOCAL P2]"
+			var t := Label.new()
+			t.text = "%s%s" % [pname, tags]
+			t.add_theme_font_size_override("font_size", 15)
+			t.modulate = Color(0.38, 0.86, 1.0) if is_p1 else (Color(1.0, 0.68, 0.28) if is_p2 else Color(0.95, 0.97, 1.0))
+			info.add_child(t)
+			var sub := Label.new()
+			sub.text = "XP: %d  |  Pts: %d  |  Goals: %d  |  Wins: %d  |  Ach: %d/%d" % [
+				int(p.get("xp", 0)),
+				int(p.get("upgrade_points", 0)),
+				int(p_stats.get("goals_total", 0)),
+				int(p_stats.get("wins_total", 0)),
+				ach_count,
+				GameSettings.ACHIEVEMENTS.size(),
+			]
+			sub.add_theme_font_size_override("font_size", 12)
+			sub.modulate = Color(0.76, 0.84, 0.94)
+			info.add_child(sub)
+			row.add_child(info)
 
-		var btn_p1 := _make_btn("Set P1", is_p1)
-		btn_p1.pressed.connect(func() -> void:
-			GameSettings.select_p1_profile(pid)
-			_show_toast("%s set as Player 1 (Home/Solo)" % pname)
-		)
-		var btn_p2 := _make_btn("Set P2", is_p2)
-		btn_p2.pressed.connect(func() -> void:
-			GameSettings.select_p2_profile(pid)
-			_show_toast("%s set as Player 2 (Local 2P)" % pname)
-		)
-		row.add_child(btn_p1)
-		row.add_child(btn_p2)
+			if not single_p:
+				var btn_p1 := _make_btn("P1", is_p1)
+				btn_p1.pressed.connect(func() -> void:
+					GameSettings.select_p1_profile(pid)
+					_show_toast("%s set as Local P1" % pname)
+				)
+				var btn_p2 := _make_btn("P2", is_p2)
+				btn_p2.pressed.connect(func() -> void:
+					GameSettings.select_p2_profile(pid)
+					_show_toast("%s set as Local P2" % pname)
+				)
+				row.add_child(btn_p1)
+				row.add_child(btn_p2)
+				var btn_del := _make_btn("Del", false)
+				btn_del.modulate = Color(1.0, 0.62, 0.62)
+				btn_del.pressed.connect(func() -> void:
+					GameSettings.delete_profile(pid)
+					_show_toast("Deleted local slot: %s" % pname)
+				)
+				row.add_child(btn_del)
 
-		if GameSettings.profiles.size() > 1:
-			var btn_del := _make_btn("Del", false)
-			btn_del.modulate = Color(1.0, 0.62, 0.62)
-			btn_del.pressed.connect(func() -> void:
-				GameSettings.delete_profile(pid)
-				_show_toast("Deleted profile: %s" % pname)
-			)
-			row.add_child(btn_del)
-
-		_profiles_list_box.add_child(card)
+			_profiles_list_box.add_child(card)
 
 	if _friends_list_box != null:
 		for fc: Node in _friends_list_box.get_children():
@@ -2084,8 +2342,8 @@ func _build_terms_page() -> Control:
 	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	txt.text = """Terms & Conditions — RaceBall (%s)
 
-1. Accounts & Cloud Sync (Firebase):
-RaceBall uses Google Firebase Authentication and Cloud Firestore so your player name, XP, level, upgrades, stats, and achievements sync securely across your devices only after you sign in. Public cards expose only your Display Name, Level, XP, and Friend Code.
+1. Accounts & Cloud Sync:
+RaceBall uses secure cloud authentication and storage so your player name, XP, level, upgrades, stats, and achievements sync across your devices only after you sign in. Public cards expose only your Display Name, Level, XP, and Friend Code.
 
 2. Fair Play, Bans & Appeals:
 Cheating, hacking, bot attacks, or abusive behavior in Single Player or Multiplayer may result in an account ban issued by the developer admin. Banned players may submit a polite unban appeal from the Account screen for admin review.

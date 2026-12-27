@@ -13,7 +13,7 @@ signal profiles_changed
 
 const CONFIG_PATH := "user://raceball_settings.cfg"
 const PROFILES_DIR := "user://profiles"
-const APP_VERSION := "v1.2.1"
+const APP_VERSION := "v1.2.2"
 const SLOT_COUNT := 3
 
 const TEAM_SIZE_OPTIONS: Array[int] = [1, 2, 3, 5, 7]
@@ -506,6 +506,22 @@ func create_profile(display_name: String) -> String:
 	_save_profile(slug)
 	profiles_changed.emit()
 	return slug
+
+
+func clear_local_profiles() -> void:
+	for pid: String in profiles.keys():
+		var p: String = _profile_path(pid)
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+	profiles.clear()
+	active_profile_p1 = "player_1"
+	active_profile_p2 = "player_2"
+	_ensure_default_profiles()
+	_sync_active_p1_into_live()
+	save_all()
+	car_config_changed.emit()
+	progress_changed.emit(upgrade_points, total_xp)
+	profiles_changed.emit()
 
 
 func delete_profile(profile_id: String) -> bool:

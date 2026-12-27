@@ -21,10 +21,13 @@ signal appeals_loaded(appeals: Array[Dictionary])
 signal admin_players_loaded(players: Array[Dictionary])
 signal admin_appeals_loaded(appeals: Array[Dictionary])
 signal admin_action_finished(success: bool, message: String)
+signal verification_sent(success: bool, message: String)
+signal email_verified_changed(verified: bool)
 signal status_message(message: String)
 
 const CONFIG_RES_PATH := "res://firebase_config.json"
 const SESSION_SAVE_PATH := "user://raceball_auth_session.cfg"
+const NAME_HINTS_PATH := "user://raceball_login_hints.cfg"
 
 var is_configured: bool = false
 var project_id: String = ""
@@ -35,6 +38,7 @@ var is_signed_in: bool = false
 var is_guest_mode: bool = false
 var is_admin: bool = false
 var is_banned: bool = false
+var email_verified: bool = false
 var ban_reason: String = ""
 var uid: String = ""
 var email: String = ""
@@ -42,6 +46,8 @@ var display_name: String = ""
 var id_token: String = ""
 var refresh_token: String = ""
 var token_expires_at: float = 0.0
+
+var _login_name_hints: Dictionary = {} # lower(display_name) -> email (stored strictly locally on device)
 
 var _sync_debounce: float = 0.0
 var _pending_sync: bool = false
@@ -51,6 +57,7 @@ var _active_reqs: Array[HTTPRequest] = []
 
 func _ready() -> void:
 	_load_firebase_config()
+	_load_login_hints()
 	if is_configured:
 		_load_saved_session()
 		if not refresh_token.is_empty():
@@ -89,7 +96,7 @@ func _load_firebase_config() -> void:
 
 
 func get_setup_hint() -> String:
-	return "Firebase is not linked yet. Add your project_id & api_key to firebase_config.json (see FIREBASE_SETUP.md) to enable cloud login, sync, and Admin Panel."
+	return "Cloud account service is not linked yet. Please contact the developer or check connection settings."
 
 
 func get_auth_label() -> String:
@@ -141,6 +148,7 @@ func _clear_session_vars() -> void:
 	is_signed_in = false
 	is_admin = false
 	is_banned = false
+	email_verified = false
 	ban_reason = ""
 	uid = ""
 	email = ""
@@ -151,6 +159,27 @@ func _clear_session_vars() -> void:
 	_pending_sync = false
 
 
+func _save_login_hint(dname: String, mail: String) -> void:
+	var k: String = dname.strip_edges().to_lower()
+	if k.is_empty() or not mail.contains("@"):
+		return
+	_login_name_hints[k] = mail.strip_edges()
+	var cfg := ConfigFile.new()
+	for hk: String in _login_name_hints.keys():
+		cfg.set_value("hints", hk, str(_login_name_hints[hk]))
+	cfg.save(NAME_HINTS_PATH)
+
+
+func _load_login_hints() -> void:
+	_login_name_hints.clear()
+	var cfg := ConfigFile.new()
+	if cfg.load(NAME_HINTS_PATH) != OK:
+		return
+	if cfg.has_section("hints"):
+		for k: String in cfg.get_section_keys("hints"):
+			_login_name_hints[k.to_lower()] = str(cfg.get_value("hints", k, ""))
+
+
 # --- Email/Password Auth ---
 func sign_up(user_email: String, password: String, user_display_name: String) -> void:
 	if not is_configured:
@@ -158,14 +187,14 @@ func sign_up(user_email: String, password: String, user_display_name: String) ->
 		return
 	var clean_email: String = user_email.strip_edges()
 	var clean_name: String = user_display_name.strip_edges().left(24)
+	if clean_name.is_empty():
+		auth_failed.emit("Please enter a player display name.")
+		return
 	if clean_email.is_empty() or not clean_email.contains("@"):
 		auth_failed.emit("Please enter a valid email address.")
 		return
 	if password.length() < 6:
 		auth_failed.emit("Password must be at least 6 characters.")
-		return
-	if clean_name.is_empty():
-		auth_failed.emit("Please enter a player display name.")
 		return
 
 	var url: String = "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=%s" % api_key
@@ -179,19 +208,29 @@ func sign_up(user_email: String, password: String, user_display_name: String) ->
 			auth_failed.emit(_parse_firebase_error(data, "Account creation failed (HTTP %d)." % code))
 			return
 		_apply_auth_response(data as Dictionary, clean_name)
+		_save_login_hint(clean_name, clean_email)
 		_update_auth_display_name(clean_name)
+		send_email_verification()
 		_create_or_load_player_doc(clean_name)
 	)
 
 
-func sign_in(user_email: String, password: String) -> void:
+func sign_in(identifier: String, password: String) -> void:
 	if not is_configured:
 		auth_failed.emit(get_setup_hint())
 		return
-	var clean_email: String = user_email.strip_edges()
-	if clean_email.is_empty() or password.is_empty():
-		auth_failed.emit("Please enter both email and password.")
+	var raw_id: String = identifier.strip_edges()
+	if raw_id.is_empty() or password.is_empty():
+		auth_failed.emit("Please enter your email/display name and password.")
 		return
+	var clean_email: String = raw_id
+	if not raw_id.contains("@"):
+		var lookup_key: String = raw_id.to_lower()
+		if _login_name_hints.has(lookup_key):
+			clean_email = str(_login_name_hints[lookup_key])
+		else:
+			auth_failed.emit("First sign-in on this device requires your registered email address.")
+			return
 
 	var url: String = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=%s" % api_key
 	var body: String = JSON.stringify({
@@ -204,7 +243,44 @@ func sign_in(user_email: String, password: String) -> void:
 			auth_failed.emit(_parse_firebase_error(data, "Sign-in failed (HTTP %d)." % code))
 			return
 		_apply_auth_response(data as Dictionary, "")
+		_save_login_hint(display_name, email)
+		check_email_verified()
 		_create_or_load_player_doc(display_name)
+	)
+
+
+func send_email_verification() -> void:
+	if not is_configured or id_token.is_empty():
+		verification_sent.emit(false, "Sign in first to verify your email.")
+		return
+	var url: String = "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=%s" % api_key
+	var body: String = JSON.stringify({
+		"requestType": "VERIFY_EMAIL",
+		"idToken": id_token,
+	})
+	_do_request(url, HTTPClient.METHOD_POST, ["Content-Type: application/json"], body, func(ok: bool, code: int, data: Variant) -> void:
+		if ok and code == 200:
+			var msg: String = "Verification email sent to %s! Open the link in your inbox (check Spam too)." % email
+			verification_sent.emit(true, msg)
+			status_message.emit(msg)
+		else:
+			var emsg: String = _parse_firebase_error(data, "Could not send verification email.")
+			verification_sent.emit(false, emsg)
+	)
+
+
+func check_email_verified() -> void:
+	if not is_configured or id_token.is_empty():
+		return
+	var url: String = "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=%s" % api_key
+	var body: String = JSON.stringify({"idToken": id_token})
+	_do_request(url, HTTPClient.METHOD_POST, ["Content-Type: application/json"], body, func(ok: bool, code: int, data: Variant) -> void:
+		if ok and code == 200 and (data is Dictionary):
+			var users_v: Variant = (data as Dictionary).get("users", [])
+			if users_v is Array and (users_v as Array).size() > 0:
+				var u: Dictionary = (users_v as Array)[0] as Dictionary
+				email_verified = bool(u.get("emailVerified", false))
+				email_verified_changed.emit(email_verified)
 	)
 
 
@@ -214,7 +290,7 @@ func send_password_reset(user_email: String) -> void:
 		return
 	var clean_email: String = user_email.strip_edges()
 	if clean_email.is_empty() or not clean_email.contains("@"):
-		auth_failed.emit("Enter your account email first.")
+		auth_failed.emit("Enter your registered email address first.")
 		return
 	var url: String = "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=%s" % api_key
 	var body: String = JSON.stringify({
@@ -223,7 +299,7 @@ func send_password_reset(user_email: String) -> void:
 	})
 	_do_request(url, HTTPClient.METHOD_POST, ["Content-Type: application/json"], body, func(ok: bool, code: int, data: Variant) -> void:
 		if ok and code == 200:
-			status_message.emit("Password reset email sent to %s." % clean_email)
+			status_message.emit("Password reset link sent to %s! Verify your email to create a new password." % clean_email)
 		else:
 			auth_failed.emit(_parse_firebase_error(data, "Could not send reset email."))
 	)
